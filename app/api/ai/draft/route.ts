@@ -58,8 +58,7 @@ Yêu cầu bắt buộc:
 
     const rawText = response.text || "";
     const paragraphs = rawText
-      .split(/
-+/)
+      .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
 

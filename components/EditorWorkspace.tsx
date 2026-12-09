@@ -44,11 +44,8 @@ export default function EditorWorkspace({
   const [docNumber, setDocNumber] = useState(`125/${currentDocType.code}-VP`);
   const [locationDate, setLocationDate] = useState("Hà Nội, ngày 08 tháng 12 năm 2026");
   const [subject, setSubject] = useState(currentDocType.defaultSubject);
-  const [basesText, setBasesText] = useState(currentDocType.defaultBases.join("
-"));
-  const [bodyText, setBodyText] = useState(currentDocType.defaultBody.join("
-
-"));
+  const [basesText, setBasesText] = useState(currentDocType.defaultBases.join("\n"));
+const [bodyText, setBodyText] = useState(currentDocType.defaultBody.join("\n"));
   const [signerAuth, setSignerAuth] = useState("KT. GIÁM ĐỐC
 PHÓ GIÁM ĐỐC");
   const [signerName, setSignerName] = useState("Nguyễn Văn A");

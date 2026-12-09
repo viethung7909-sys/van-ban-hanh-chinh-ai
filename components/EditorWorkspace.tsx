@@ -175,8 +175,7 @@ ${newLine}` : newLine));
       .join("");
 
     const bodyHtml = bodyText
-      .split(/
-+/)
+      .split("\n")
       .filter((l) => l.trim())
       .map((l) => `<p style="margin: 6pt 0; text-align: justify; text-indent: 1cm;">${l}</p>`)
       .join("");

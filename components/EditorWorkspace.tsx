@@ -36,6 +36,12 @@ interface ExtraDocType {
   defaultBody: string[];
 }
 
+interface PdfAttachment {
+  name: string;
+  mimeType: string;
+  base64: string;
+}
+
 const NL = String.fromCharCode(10);
 const PARA_SEP = NL + NL;
 
@@ -198,6 +204,7 @@ export default function EditorWorkspace({
 
   // Tài liệu căn cứ do người dùng tải lên / dán vào cho AI đọc
   const [referenceDocs, setReferenceDocs] = useState("");
+  const [pdfAttachments, setPdfAttachments] = useState<PdfAttachment[]>([]);
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
 
   // AI Panel
@@ -269,14 +276,53 @@ export default function EditorWorkspace({
     setShowCustomModal(false);
   };
 
+  const readFileAsBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const commaIndex = result.indexOf(",");
+        resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  };
+
   const handleUploadReferenceFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+
     const newNames: string[] = [];
     const extractedParts: string[] = [];
+    const newPdfs: PdfAttachment[] = [];
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      const isPdf =
+        file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+
+      if (isPdf) {
+        if (file.size > 6 * 1024 * 1024) {
+          setAiNotice(
+            `Tệp "${file.name}" lớn hơn 6MB, nên cắt bớt trang hoặc xuất PDF nhẹ hơn để gửi ổn định trên Vercel.`
+          );
+          continue;
+        }
+        try {
+          const base64 = await readFileAsBase64(file);
+          newPdfs.push({
+            name: file.name,
+            mimeType: "application/pdf",
+            base64,
+          });
+          newNames.push(`${file.name} (PDF)`);
+        } catch {
+          setAiNotice(`Không đọc được tệp PDF "${file.name}".`);
+        }
+        continue;
+      }
+
       newNames.push(file.name);
       try {
         const raw = await file.text();
@@ -289,20 +335,21 @@ export default function EditorWorkspace({
           .trim();
         if (cleaned.length > 20) {
           extractedParts.push(`[Tài liệu: ${file.name}]${NL}${cleaned.slice(0, 8000)}`);
-        } else {
-          extractedParts.push(
-            `[Tài liệu đính kèm: ${file.name}] (Nếu là file PDF/DOCX định dạng nhị phân, hãy dán thêm đoạn nội dung chính vào ô bên dưới để AI phân tích sâu nhất).`
-          );
         }
       } catch {
         extractedParts.push(`[Tài liệu: ${file.name}]`);
       }
     }
 
+    if (newPdfs.length > 0) {
+      setPdfAttachments((prev) => [...prev, ...newPdfs].slice(0, 3));
+    }
     setUploadedFileNames((prev) => [...prev, ...newNames]);
-    setReferenceDocs((prev) =>
-      [prev.trim(), ...extractedParts].filter(Boolean).join(PARA_SEP)
-    );
+    if (extractedParts.length > 0) {
+      setReferenceDocs((prev) =>
+        [prev.trim(), ...extractedParts].filter(Boolean).join(PARA_SEP)
+      );
+    }
     e.target.value = "";
   };
 
@@ -321,6 +368,7 @@ export default function EditorWorkspace({
           prompt: aiPrompt || subject,
           currentContent: bodyText,
           referenceDocs,
+          pdfAttachments,
         }),
       });
       const data = await res.json();
@@ -335,7 +383,9 @@ export default function EditorWorkspace({
         setAiNotice(data.notice);
       }
     } catch {
-      setAiNotice("Không thể kết nối máy chủ AI. Vui lòng thử lại.");
+      setAiNotice(
+        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF vượt giới hạn request)."
+      );
     } finally {
       setAiLoading(false);
     }
@@ -420,7 +470,9 @@ export default function EditorWorkspace({
 
         <div style="text-align: center; margin-top: 16pt; margin-bottom: 12pt;">
           ${
-            currentDocType.id.startsWith("cong-van")
+            currentDocType.id === "cong-van" ||
+            currentDocType.id === "cong-van-dang" ||
+            currentDocType.id === "cong-van-qd"
               ? `<div style="font-size: 13pt; font-weight: bold;">${subject}</div>`
               : `<div style="font-size: 14pt; font-weight: bold;">${currentDocType.name}</div>
                  <div style="font-size: 14pt; font-weight: bold; margin-top: 4pt;">${subject}</div>`
@@ -821,7 +873,7 @@ export default function EditorWorkspace({
                       <input
                         type="file"
                         multiple
-                        accept=".txt,.doc,.docx,.pdf,.html,.md,.csv"
+                        accept=".pdf,.txt,.md,.html,.csv"
                         onChange={handleUploadReferenceFiles}
                         className="hidden"
                       />
@@ -845,14 +897,15 @@ export default function EditorWorkspace({
                     rows={3}
                     value={referenceDocs}
                     onChange={(e) => setReferenceDocs(e.target.value)}
-                    placeholder="Tải tệp lên hoặc dán trực tiếp nội dung công văn, thông tư, báo cáo gốc vào đây để AI phân tích và soạn theo..."
+                    placeholder="Tải file PDF lên ở nút trên hoặc dán trực tiếp nội dung công văn, kế hoạch, báo cáo gốc vào đây để AI phân tích..."
                     className="w-full rounded-lg border border-slate-200 bg-white p-2 text-[11px] focus:border-brand-600 focus:outline-none"
                   />
 
-                  {referenceDocs.trim() && (
+                  {(referenceDocs.trim() || pdfAttachments.length > 0) && (
                     <button
                       onClick={() => {
                         setReferenceDocs("");
+                        setPdfAttachments([]);
                         setUploadedFileNames([]);
                       }}
                       className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-red-600"

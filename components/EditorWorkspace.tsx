@@ -154,6 +154,155 @@ const EXTRA_HANH_CHINH_TYPES: ExtraDocType[] = [
   },
 ];
 
+function extractRelevantSentences(rawText: string, maxItems = 8): string[] {
+  const normalized = rawText
+    .replace(/\r\n/g, NL)
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF]/g, " ")
+    .trim();
+  if (!normalized) return [];
+
+  const chunks = normalized
+    .split(new RegExp(`[${NL}.;]+`))
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter((s) => s.length >= 25 && !/^endobj$|^stream$|^xref$/i.test(s));
+
+  const scored = chunks.map((line, idx) => {
+    let score = 0;
+    if (/\d/.test(line)) score += 3;
+    if (
+      /(kế hoạch|quyết định|chỉ thị|nghị quyết|chương trình|báo cáo|mục tiêu|nhiệm vụ|giải pháp|chỉ tiêu|tỷ lệ|thời gian|địa điểm|phụ lục|đơn vị|phối hợp)/i.test(
+        line
+      )
+    ) {
+      score += 3;
+    }
+    if (idx < 6) score += 1;
+    return { line, score, idx };
+  });
+
+  return scored
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .slice(0, maxItems)
+    .sort((a, b) => a.idx - b.idx)
+    .map((item) => item.line);
+}
+
+function buildDraftFromDocTypeAndContext(params: {
+  docTypeName: string;
+  docTypeId: string;
+  subject: string;
+  agencyName: string;
+  contextText: string;
+  fileNames: string[];
+}): { suggestedSubject: string; suggestedBases: string[]; suggestedBody: string[] } {
+  const { docTypeName, docTypeId, subject, agencyName, contextText, fileNames } = params;
+  const keyPoints = extractRelevantSentences(contextText, 7);
+  const sourceLabel =
+    fileNames.length > 0
+      ? fileNames.join(", ")
+      : contextText.trim()
+      ? "tài liệu căn cứ đã nhập"
+      : "yêu cầu và thông tin ban hành";
+
+  const cleanSubject =
+    subject.trim() ||
+    (keyPoints[0]
+      ? `${docTypeName} về ${keyPoints[0].slice(0, 95).replace(/[,;:.]+$/, "")}`
+      : `${docTypeName} về việc triển khai nhiệm vụ công tác`);
+
+  const baseCandidates: string[] = [];
+  const docRefs = contextText.match(
+    /(?:Kế hoạch|Quyết định|Nghị quyết|Chỉ thị|Chương trình|Thông báo|Báo cáo)\s+số\s+[^\s,.;]+(?:\s+ngày\s+\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})?/gi
+  );
+  if (docRefs && docRefs.length > 0) {
+    Array.from(new Set(docRefs.map((r) => r.trim())))
+      .slice(0, 3)
+      .forEach((ref) => {
+        baseCandidates.push(`Căn cứ ${ref};`);
+      });
+  }
+  if (baseCandidates.length === 0) {
+    baseCandidates.push(
+      `Căn cứ chức năng, nhiệm vụ của ${agencyName.trim() || "cơ quan, đơn vị"};`,
+      `Căn cứ nội dung ${sourceLabel};`
+    );
+  }
+
+  const bulletLines =
+    keyPoints.length > 0
+      ? keyPoints.map((pt, idx) => `${idx + 1}. ${pt.endsWith(".") ? pt.slice(0, -1) : pt}.`)
+      : [
+          `1. Nội dung chính: Triển khai thực hiện đúng mục tiêu, yêu cầu đối với ${docTypeName.toLowerCase()} "${cleanSubject}".`,
+          `2. Tổ chức thực hiện: Phân công rõ đầu mối, tiến độ và chế độ báo cáo theo quy định.`,
+        ];
+
+  let suggestedBody: string[] = [];
+  if (docTypeId.includes("bao-cao")) {
+    suggestedBody = [
+      `Thực hiện nội dung từ ${sourceLabel}, ${agencyName.trim() || "đơn vị"} báo cáo kết quả và phương hướng triển khai đối với "${cleanSubject}" như sau:`,
+      "I. KẾT QUẢ THỰC HIỆN VÀ SỐ LIỆU, NỘI DUNG TRỌNG TÂM",
+      ...bulletLines.slice(0, 4),
+      "II. TỒN TẠI, HẠN CHẾ VÀ KIẾN NGHỊ, ĐỀ XUẤT",
+      ...(bulletLines.length > 4 ? bulletLines.slice(4) : ["4. Đề nghị cấp có thẩm quyền xem xét, chỉ đạo để bảo đảm tiến độ và chất lượng triển khai."]),
+      "Trên đây là báo cáo nội dung công việc; kính tổng hợp, theo dõi và chỉ đạo./.",
+    ];
+  } else if (docTypeId.includes("to-trinh")) {
+    suggestedBody = [
+      `${agencyName.trim() || "Đơn vị"} kính trình xem xét, phê duyệt nội dung "${cleanSubject}" trên cơ sở đối chiếu ${sourceLabel}:`,
+      "1. Sự cần thiết và căn cứ đề xuất:",
+      ...bulletLines.slice(0, 3),
+      "2. Nội dung xin phê duyệt / quyết định:",
+      ...(bulletLines.length > 3
+        ? bulletLines.slice(3, 6)
+        : ["Đề nghị phê duyệt chủ trương, phạm vi và nguồn lực triển khai phù hợp với quy định hiện hành."]),
+      `${agencyName.trim() || "Đơn vị"} kính trình xem xét, quyết định./.`,
+    ];
+  } else if (docTypeId.includes("ke-hoach") || docTypeId.includes("phuong-an")) {
+    suggestedBody = [
+      `Nhằm thực hiện hiệu quả nội dung "${cleanSubject}" theo ${sourceLabel}, kế hoạch triển khai được xác định như sau:`,
+      "I. MỤC ĐÍCH, YÊU CẦU",
+      bulletLines[0] || "1. Quán triệt và thực hiện nghiêm túc các nội dung trọng tâm, bảo đảm tiến độ và chất lượng.",
+      "II. NỘI DUNG, NHIỆM VỤ VÀ TIẾN ĐỘ THỰC HIỆN",
+      ...bulletLines.slice(1),
+      "III. TỔ CHỨC THỰC HIỆN",
+      `Giao các bộ phận, cá nhân liên quan căn cứ chức năng, nhiệm vụ được phân công triển khai nghiêm túc và báo cáo kết quả đúng hạn./.`,
+    ];
+  } else if (docTypeId.includes("thong-bao")) {
+    suggestedBody = [
+      `Căn cứ ${sourceLabel}, thông báo nội dung về "${cleanSubject}" như sau:`,
+      ...bulletLines,
+      "Thông báo để các cơ quan, đơn vị, cá nhân liên quan biết và thực hiện./.",
+    ];
+  } else if (docTypeId.includes("giay-moi")) {
+    suggestedBody = [
+      `Trân trọng kính mời tham dự nội dung làm việc về "${cleanSubject}" (căn cứ ${sourceLabel}):`,
+      "1. Nội dung trọng tâm trao đổi, triển khai:",
+      ...bulletLines.slice(0, 4),
+      "2. Thời gian, địa điểm và thành phần: Thực hiện theo lịch phân công và thông báo của cơ quan chủ trì.",
+      "Rất hân hạnh được đón tiếp./.",
+    ];
+  } else if (docTypeId.includes("bien-ban")) {
+    suggestedBody = [
+      `Biên bản ghi nhận nội dung làm việc về "${cleanSubject}" dựa trên ${sourceLabel}:`,
+      "1. Các nội dung đã trao đổi, thống nhất:",
+      ...bulletLines,
+      "2. Kết luận chung: Các bên thống nhất nội dung biên bản và phối hợp triển khai bước tiếp theo./.",
+    ];
+  } else {
+    suggestedBody = [
+      `Trên cơ sở ${sourceLabel}, văn bản thể hiện nội dung về "${cleanSubject}" như sau:`,
+      ...bulletLines,
+      `Đề nghị các cơ quan, đơn vị liên quan căn cứ nội dung trên tổ chức thực hiện nghiêm túc, đúng quy định./.`,
+    ];
+  }
+
+  return {
+    suggestedSubject: cleanSubject,
+    suggestedBases: baseCandidates,
+    suggestedBody,
+  };
+}
+
 export default function EditorWorkspace({
   legalUpdates,
   userEmail,
@@ -203,16 +352,44 @@ export default function EditorWorkspace({
     `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
   );
 
-  // Tài liệu căn cứ do người dùng tải lên / dán vào cho AI đọc
+  // Mục 3: Tài liệu căn cứ do hệ thống tự động đọc & dựng dự thảo theo loại văn bản (tách biệt Trợ lý AI)
   const [referenceDocs, setReferenceDocs] = useState("");
   const [pdfAttachments, setPdfAttachments] = useState<PdfAttachment[]>([]);
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
+  const [docAutoNotice, setDocAutoNotice] = useState<string | null>(null);
 
   // AI Panel
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [activeRightTab, setActiveRightTab] = useState<"ai" | "legal" | "check">("ai");
+
+  const applyContextToDraft = (
+    nextDocType: ExtraDocType,
+    nextSubject: string,
+    nextContext: string,
+    nextFiles: string[],
+    updateBases = false
+  ) => {
+    const built = buildDraftFromDocTypeAndContext({
+      docTypeName: nextDocType.name,
+      docTypeId: nextDocType.id,
+      subject: nextSubject,
+      agencyName,
+      contextText: nextContext,
+      fileNames: nextFiles,
+    });
+    setSubject(built.suggestedSubject);
+    if (updateBases && built.suggestedBases.length > 0) {
+      setBasesText(built.suggestedBases.join(NL));
+    }
+    setBodyText(built.suggestedBody.join(PARA_SEP));
+    setDocAutoNotice(
+      `Hệ thống đã tự động tổng hợp cho loại "${nextDocType.name}" từ ${
+        nextFiles.length > 0 ? nextFiles.join(", ") : "nội dung căn cứ"
+      } (không gọi Trợ lý AI).`
+    );
+  };
 
   const handleSwitchSystem = (newSys: SystemId) => {
     setSystemId(newSys);
@@ -233,9 +410,13 @@ export default function EditorWorkspace({
     const found = availableDocTypes.find((d) => d.id === newDocId);
     if (found) {
       setDocNumber(`125/${found.code}-VP`);
-      setSubject(found.defaultSubject);
-      setBasesText(found.defaultBases.join(NL));
-      setBodyText(found.defaultBody.join(PARA_SEP));
+      if (referenceDocs.trim() || uploadedFileNames.length > 0) {
+        applyContextToDraft(found, subject, referenceDocs, uploadedFileNames, false);
+      } else {
+        setSubject(found.defaultSubject);
+        setBasesText(found.defaultBases.join(NL));
+        setBodyText(found.defaultBody.join(PARA_SEP));
+      }
     }
   };
 
@@ -268,9 +449,13 @@ export default function EditorWorkspace({
     setCustomTypes((prev) => [...prev, created]);
     setDocTypeId(newId);
     setDocNumber(`125/${cleanCode}-VP`);
-    setSubject(created.defaultSubject);
-    setBasesText(created.defaultBases.join(NL));
-    setBodyText(created.defaultBody.join(PARA_SEP));
+    if (referenceDocs.trim() || uploadedFileNames.length > 0) {
+      applyContextToDraft(created, created.defaultSubject, referenceDocs, uploadedFileNames, false);
+    } else {
+      setSubject(created.defaultSubject);
+      setBasesText(created.defaultBases.join(NL));
+      setBodyText(created.defaultBody.join(PARA_SEP));
+    }
     setCustomName("");
     setCustomCode("");
     setCustomPurpose("");
@@ -305,8 +490,8 @@ export default function EditorWorkspace({
 
       if (isPdf) {
         if (file.size > MAX_PDF_BYTES) {
-          setAiNotice(
-            `Tệp "${file.name}" lớn hơn 15MB, nên cắt bớt trang hoặc xuất PDF nhẹ hơn để gửi ổn định trên Vercel.`
+          setDocAutoNotice(
+            `Tệp "${file.name}" lớn hơn 15MB, nên cắt bớt trang hoặc dán trực tiếp nội dung văn bản vào ô bên dưới.`
           );
           continue;
         }
@@ -319,7 +504,7 @@ export default function EditorWorkspace({
           });
           newNames.push(`${file.name} (PDF)`);
         } catch {
-          setAiNotice(`Không đọc được tệp PDF "${file.name}".`);
+          setDocAutoNotice(`Không đọc được tệp PDF "${file.name}".`);
         }
         continue;
       }
@@ -342,15 +527,20 @@ export default function EditorWorkspace({
       }
     }
 
+    const mergedNames = [...uploadedFileNames, ...newNames];
+    const mergedContext =
+      extractedParts.length > 0
+        ? [referenceDocs.trim(), ...extractedParts].filter(Boolean).join(PARA_SEP)
+        : referenceDocs;
+
     if (newPdfs.length > 0) {
       setPdfAttachments((prev) => [...prev, ...newPdfs].slice(0, 3));
     }
-    setUploadedFileNames((prev) => [...prev, ...newNames]);
+    setUploadedFileNames(mergedNames);
     if (extractedParts.length > 0) {
-      setReferenceDocs((prev) =>
-        [prev.trim(), ...extractedParts].filter(Boolean).join(PARA_SEP)
-      );
+      setReferenceDocs(mergedContext);
     }
+    applyContextToDraft(currentDocType, subject, mergedContext, mergedNames, false);
     e.target.value = "";
   };
 
@@ -385,7 +575,7 @@ export default function EditorWorkspace({
       }
     } catch {
       setAiNotice(
-        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF lớn vượt giới hạn request của Vercel, hãy thử tệp nhẹ hơn)."
+        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF lớn vượt giới hạn request của Vercel, hãy thử tệp nhẹ hơn hoặc dùng nút Soạn tự động từ tài liệu căn cứ ở mục 3)."
       );
     } finally {
       setAiLoading(false);
@@ -556,7 +746,7 @@ export default function EditorWorkspace({
 
       {/* Bố cục 3 cột: Cấu hình & Mẫu | Khổ giấy A4 | Trợ lý AI & Văn bản mới */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Cột trái: Loại văn bản & Thông tin hành chính */}
+        {/* Cột trái: Loại văn bản, Thông tin ban hành & Mục 3 Tài liệu căn cứ */}
         <div className="xl:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between mb-3">
@@ -614,7 +804,7 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 max-h-[260px] overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-2 gap-2 max-h-[240px] overflow-y-auto pr-0.5">
               {availableDocTypes.map((dt) => (
                 <button
                   key={dt.id}
@@ -632,6 +822,7 @@ export default function EditorWorkspace({
             </div>
           </div>
 
+          {/* Mục 2: Thông tin ban hành */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -728,6 +919,92 @@ export default function EditorWorkspace({
                 />
               </div>
             </div>
+          </div>
+
+          {/* Mục 3: Tài liệu căn cứ (tách biệt Trợ lý AI, tự dựng theo loại văn bản đang chọn) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 text-brand-700" />
+                <span>3. Tài liệu căn cứ</span>
+              </h3>
+              <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200 transition">
+                <Upload className="h-3 w-3 text-brand-700" />
+                <span>Tải tệp</span>
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.txt,.md,.html,.csv"
+                  onChange={handleUploadReferenceFiles}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <p className="text-[11px] text-slate-500 leading-snug">
+              Tự động đọc nội dung và dựng khung <strong>{currentDocType.name}</strong> đúng mục đích mà không cần qua Trợ lý AI.
+            </p>
+
+            {uploadedFileNames.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {uploadedFileNames.map((fn, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center rounded bg-red-50 px-2 py-0.5 text-[10px] font-medium text-brand-800"
+                  >
+                    {fn}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <textarea
+              rows={4}
+              value={referenceDocs}
+              onChange={(e) => setReferenceDocs(e.target.value)}
+              placeholder="Dán nội dung kế hoạch, quyết định, báo cáo căn cứ hoặc tải tệp lên để hệ thống tự dựng văn bản..."
+              className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  applyContextToDraft(
+                    currentDocType,
+                    subject,
+                    referenceDocs,
+                    uploadedFileNames,
+                    true
+                  )
+                }
+                className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 transition"
+              >
+                Dựng {currentDocType.name} từ căn cứ
+              </button>
+
+              {(referenceDocs.trim() || pdfAttachments.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReferenceDocs("");
+                    setPdfAttachments([]);
+                    setUploadedFileNames([]);
+                    setDocAutoNotice(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-[11px] text-slate-600 hover:text-red-600 hover:bg-red-50 transition"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Xóa</span>
+                </button>
+              )}
+            </div>
+
+            {docAutoNotice && (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-[11px] text-emerald-800">
+                {docAutoNotice}
+              </div>
+            )}
           </div>
         </div>
 
@@ -858,75 +1135,19 @@ export default function EditorWorkspace({
               </button>
             </div>
 
-            {/* Tab 1: Trợ lý AI biên tập & Đọc tài liệu căn cứ */}
+            {/* Tab 1: Trợ lý AI biên tập */}
             {activeRightTab === "ai" && (
               <div className="p-4 space-y-3.5">
-                {/* Khu vực tải lên / dán tài liệu căn cứ */}
-                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                      <FileText className="h-3.5 w-3.5 text-brand-700" />
-                      <span>Tài liệu căn cứ (tối đa 15MB/PDF)</span>
-                    </span>
-                    <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-white border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
-                      <Upload className="h-3 w-3 text-brand-700" />
-                      <span>Tải tệp lên</span>
-                      <input
-                        type="file"
-                        multiple
-                        accept=".pdf,.txt,.md,.html,.csv"
-                        onChange={handleUploadReferenceFiles}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-
-                  {uploadedFileNames.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {uploadedFileNames.map((fn, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-0.5 text-[10px] font-medium text-brand-800"
-                        >
-                          {fn}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <textarea
-                    rows={3}
-                    value={referenceDocs}
-                    onChange={(e) => setReferenceDocs(e.target.value)}
-                    placeholder="Tải file PDF (≤15MB) ở nút trên hoặc dán trực tiếp nội dung công văn, kế hoạch, báo cáo gốc vào đây để AI phân tích..."
-                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-[11px] focus:border-brand-600 focus:outline-none"
-                  />
-
-                  {(referenceDocs.trim() || pdfAttachments.length > 0) && (
-                    <button
-                      onClick={() => {
-                        setReferenceDocs("");
-                        setPdfAttachments([]);
-                        setUploadedFileNames([]);
-                      }}
-                      className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      <span>Xóa tài liệu căn cứ</span>
-                    </button>
-                  )}
-                </div>
-
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Nhập yêu cầu hoặc nội dung tóm tắt, AI sẽ phân tích tài liệu căn cứ và triển khai{" "}
+                  Nhập yêu cầu hoặc nội dung tóm tắt, AI sẽ triển khai thành văn bản{" "}
                   <strong>{currentDocType.name}</strong> chuẩn văn phong công vụ.
                 </p>
 
                 <textarea
-                  rows={3}
+                  rows={4}
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Ví dụ: Căn cứ tài liệu trên, soạn báo cáo đề xuất phương án triển khai trong tháng tới..."
+                  placeholder="Ví dụ: Soạn tờ trình xin phê duyệt kinh phí mua sắm thiết bị chuyển đổi số quý III năm 2026..."
                   className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
                 />
 
@@ -936,7 +1157,7 @@ export default function EditorWorkspace({
                   className="w-full flex items-center justify-center gap-2 rounded-xl bg-brand-700 py-2.5 text-xs font-bold text-white hover:bg-brand-800 transition disabled:opacity-60"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>{aiLoading ? "AI đang phân tích & soạn..." : "Tạo dự thảo văn bản bằng AI"}</span>
+                  <span>{aiLoading ? "AI đang soạn thảo..." : "Tạo dự thảo văn bản bằng AI"}</span>
                 </button>
 
                 <div className="grid grid-cols-2 gap-2">

@@ -44,6 +44,7 @@ interface PdfAttachment {
 
 const NL = String.fromCharCode(10);
 const PARA_SEP = NL + NL;
+const MAX_PDF_BYTES = 15 * 1024 * 1024;
 
 const EXTRA_HANH_CHINH_TYPES: ExtraDocType[] = [
   {
@@ -303,9 +304,9 @@ export default function EditorWorkspace({
         file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
       if (isPdf) {
-        if (file.size > 6 * 1024 * 1024) {
+        if (file.size > MAX_PDF_BYTES) {
           setAiNotice(
-            `Tệp "${file.name}" lớn hơn 6MB, nên cắt bớt trang hoặc xuất PDF nhẹ hơn để gửi ổn định trên Vercel.`
+            `Tệp "${file.name}" lớn hơn 15MB, nên cắt bớt trang hoặc xuất PDF nhẹ hơn để gửi ổn định trên Vercel.`
           );
           continue;
         }
@@ -334,7 +335,7 @@ export default function EditorWorkspace({
           .replace(/\s+/g, " ")
           .trim();
         if (cleaned.length > 20) {
-          extractedParts.push(`[Tài liệu: ${file.name}]${NL}${cleaned.slice(0, 8000)}`);
+          extractedParts.push(`[Tài liệu: ${file.name}]${NL}${cleaned.slice(0, 12000)}`);
         }
       } catch {
         extractedParts.push(`[Tài liệu: ${file.name}]`);
@@ -384,7 +385,7 @@ export default function EditorWorkspace({
       }
     } catch {
       setAiNotice(
-        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF vượt giới hạn request)."
+        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF lớn vượt giới hạn request của Vercel, hãy thử tệp nhẹ hơn)."
       );
     } finally {
       setAiLoading(false);
@@ -865,7 +866,7 @@ export default function EditorWorkspace({
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
                       <FileText className="h-3.5 w-3.5 text-brand-700" />
-                      <span>Tài liệu căn cứ cho AI đọc</span>
+                      <span>Tài liệu căn cứ (tối đa 15MB/PDF)</span>
                     </span>
                     <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-white border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
                       <Upload className="h-3 w-3 text-brand-700" />
@@ -897,7 +898,7 @@ export default function EditorWorkspace({
                     rows={3}
                     value={referenceDocs}
                     onChange={(e) => setReferenceDocs(e.target.value)}
-                    placeholder="Tải file PDF lên ở nút trên hoặc dán trực tiếp nội dung công văn, kế hoạch, báo cáo gốc vào đây để AI phân tích..."
+                    placeholder="Tải file PDF (≤15MB) ở nút trên hoặc dán trực tiếp nội dung công văn, kế hoạch, báo cáo gốc vào đây để AI phân tích..."
                     className="w-full rounded-lg border border-slate-200 bg-white p-2 text-[11px] focus:border-brand-600 focus:outline-none"
                   />
 

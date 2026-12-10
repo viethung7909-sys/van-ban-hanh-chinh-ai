@@ -256,7 +256,7 @@ export const SYSTEMS: Record<SystemId, SystemConfig> = {
           "Căn cứ mệnh lệnh huấn luyện chiến đấu năm 2026 của Chỉ huy trưởng;",
         ],
         defaultBody: [
-          "Để hoàn thành thắng lợi nhiệm vụ huấn luyện, sẵn sàng chiến đấu và xây dựng đơn vị vững mạnh toàn diện "Mẫu mực, tiêu biểu", Chỉ huy yêu cầu các cơ quan, đơn vị thực hiện nghiêm các nội dung sau:",
+          "Để hoàn thành thắng lợi nhiệm vụ huấn luyện, sẵn sàng chiến đấu và xây dựng đơn vị vững mạnh toàn diện 'Mẫu mực, tiêu biểu', Chỉ huy yêu cầu các cơ quan, đơn vị thực hiện nghiêm các nội dung sau:",
           "1. Duy trì nghiêm chế độ trực chỉ huy, trực ban, trực chiến theo đúng quy định; nắm chắc tình hình địa bàn, xử lý kịp thời, hiệu quả mọi tình huống.",
           "2. Quản lý chặt chẽ quân số, vũ khí trang bị, phương tiện kỹ thuật; bảo đảm an toàn tuyệt đối trong huấn luyện, công tác và tham gia giao thông.",
           "3. Thực hiện nghiêm quy định về bảo mật, công tác văn thư, lưu trữ theo Thông tư số 68/2023/TT-BQP.",

@@ -23,6 +23,9 @@ interface EditorWorkspaceProps {
   onOpenAuth: () => void;
 }
 
+const NL = String.fromCharCode(10);
+const PARA_SEP = NL + NL;
+
 export default function EditorWorkspace({
   legalUpdates,
   userEmail,
@@ -44,15 +47,12 @@ export default function EditorWorkspace({
   const [docNumber, setDocNumber] = useState(`125/${currentDocType.code}-VP`);
   const [locationDate, setLocationDate] = useState("Hà Nội, ngày 08 tháng 12 năm 2026");
   const [subject, setSubject] = useState(currentDocType.defaultSubject);
-  const [basesText, setBasesText] = useState(currentDocType.defaultBases.join("\n"));
-const [bodyText, setBodyText] = useState(currentDocType.defaultBody.join("\n"));
-  const [signerAuth, setSignerAuth] = useState("KT. GIÁM ĐỐC
-PHÓ GIÁM ĐỐC");
+  const [basesText, setBasesText] = useState(currentDocType.defaultBases.join(NL));
+  const [bodyText, setBodyText] = useState(currentDocType.defaultBody.join(PARA_SEP));
+  const [signerAuth, setSignerAuth] = useState(`KT. GIÁM ĐỐC${NL}PHÓ GIÁM ĐỐC`);
   const [signerName, setSignerName] = useState("Nguyễn Văn A");
   const [recipients, setRecipients] = useState(
-    "- Như trên;
-- Lãnh đạo cơ quan (để b/c);
-- Lưu: VT, VP."
+    `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
   );
 
   // AI Panel
@@ -70,13 +70,9 @@ PHÓ GIÁM ĐỐC");
     setAgencyName(sysCfg.headerLeftBottom);
     setDocNumber(`125/${firstDoc.code}-VP`);
     setSubject(firstDoc.defaultSubject);
-    setBasesText(firstDoc.defaultBases.join("
-"));
-    setBodyText(firstDoc.defaultBody.join("
-
-"));
-    setSignerAuth(newSys === "dang" ? "T/M BAN THƯỜNG VỤ
-BÍ THƯ" : "GIÁM ĐỐC");
+    setBasesText(firstDoc.defaultBases.join(NL));
+    setBodyText(firstDoc.defaultBody.join(PARA_SEP));
+    setSignerAuth(newSys === "dang" ? `T/M BAN THƯỜNG VỤ${NL}BÍ THƯ` : "GIÁM ĐỐC");
   };
 
   const handleSelectDocType = (newDocId: string) => {
@@ -85,11 +81,8 @@ BÍ THƯ" : "GIÁM ĐỐC");
     if (found) {
       setDocNumber(`125/${found.code}-VP`);
       setSubject(found.defaultSubject);
-      setBasesText(found.defaultBases.join("
-"));
-      setBodyText(found.defaultBody.join("
-
-"));
+      setBasesText(found.defaultBases.join(NL));
+      setBodyText(found.defaultBody.join(PARA_SEP));
     }
   };
 
@@ -112,12 +105,9 @@ BÍ THƯ" : "GIÁM ĐỐC");
       const data = await res.json();
       if (data.paragraphs && Array.isArray(data.paragraphs)) {
         if (action === "bases") {
-          setBasesText(data.paragraphs.join("
-"));
+          setBasesText(data.paragraphs.join(NL));
         } else {
-          setBodyText(data.paragraphs.join("
-
-"));
+          setBodyText(data.paragraphs.join(PARA_SEP));
         }
       }
       if (data.notice) {
@@ -132,8 +122,7 @@ BÍ THƯ" : "GIÁM ĐỐC");
 
   const handleInsertLegalBase = (item: LegalUpdateItem) => {
     const newLine = `Căn cứ ${item.doc_type} số ${item.doc_code} ngày ${item.issued_date} của ${item.issuing_body} ${item.title.toLowerCase()};`;
-    setBasesText((prev) => (prev.trim() ? `${prev.trim()}
-${newLine}` : newLine));
+    setBasesText((prev) => (prev.trim() ? `${prev.trim()}${NL}${newLine}` : newLine));
   };
 
   // Kiểm tra thể thức tự động
@@ -165,14 +154,13 @@ ${newLine}` : newLine));
   // Xuất file Word (.doc) giữ nguyên bảng Quốc hiệu chuẩn A4
   const handleExportWord = () => {
     const basesHtml = basesText
-      .split("
-")
+      .split(NL)
       .filter((l) => l.trim())
       .map((l) => `<p style="margin: 3pt 0; font-style: italic; text-indent: 1cm;">${l}</p>`)
       .join("");
 
     const bodyHtml = bodyText
-      .split("\n")
+      .split(NL)
       .filter((l) => l.trim())
       .map((l) => `<p style="margin: 6pt 0; text-align: justify; text-indent: 1cm;">${l}</p>`)
       .join("");
@@ -238,7 +226,7 @@ ${newLine}` : newLine));
       </html>
     `;
 
-    const blob = new Blob(["﻿", htmlContent], { type: "application/msword" });
+    const blob = new Blob(["\ufeff", htmlContent], { type: "application/msword" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -466,8 +454,7 @@ ${newLine}` : newLine));
                 <textarea
                   value={basesText}
                   onChange={(e) => setBasesText(e.target.value)}
-                  rows={Math.max(2, basesText.split("
-").length)}
+                  rows={Math.max(2, basesText.split(NL).length)}
                   className="w-full resize-none border-0 bg-transparent p-0 italic text-[14pt] leading-[1.45] focus:outline-none focus:bg-amber-50/40 rounded"
                 />
               </div>
@@ -658,4 +645,83 @@ ${newLine}` : newLine));
       </div>
     </div>
   );
+}
+```[cite: 28]
+
+---
+
+### 2. Tệp `app/api/ai/draft/route.ts` (đã sửa hoàn chỉnh)
+
+Bạn mở tệp `app/api/ai/draft/route.ts` trên GitHub, dán đè đoạn mã chuẩn dưới đây (hoặc phần xử lý tách dòng) rồi bấm **Commit changes**:
+
+```ts
+import { NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
+
+const NL = String.fromCharCode(10);
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const {
+      action = "generate",
+      systemName = "Hệ thống văn bản hành chính nhà nước",
+      docType = "Công văn",
+      subject = "",
+      prompt = "",
+      currentContent = "",
+    } = body;
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      const fallbackParagraphs = [
+        `Thực hiện nhiệm vụ thuộc ${systemName}, cơ quan triển khai soạn thảo ${docType} với nội dung trọng tâm: ${subject || prompt || "triển khai nhiệm vụ công tác"}.`,
+        `Căn cứ quy định hiện hành và tình hình thực tế tại đơn vị, đề nghị các bộ phận liên quan chủ động phối hợp, tổ chức thực hiện đúng tiến độ, bảo đảm chất lượng và hiệu quả.`,
+        `Trong quá trình thực hiện, nếu có khó khăn, vướng mắc phát sinh, kịp thời báo cáo lãnh đạo để xem xét, chỉ đạo giải quyết theo thẩm quyền./.`,
+      ];
+      return NextResponse.json({
+        paragraphs: fallbackParagraphs,
+        notice: "Đang hiển thị bản dự thảo mẫu cục bộ do chưa cấu hình GEMINI_API_KEY trên máy chủ.",
+      });
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+
+    let instruction = "";
+    if (action === "bases") {
+      instruction = `Hãy liệt kê các căn cứ pháp lý và căn cứ thực tiễn phù hợp để ban hành ${docType} thuộc ${systemName}, tiêu đề/trích yếu: "${subject}". Yêu cầu thêm: "${prompt}". Chỉ xuất các dòng căn cứ bắt đầu bằng "Căn cứ ...", mỗi căn cứ một dòng, không đánh số đầu dòng, không giải thích thêm.`;
+    } else if (action === "polish") {
+      instruction = `Hãy chuẩn hóa văn phong hành chính công vụ chuẩn mực, trang trọng, rõ nghĩa cho nội dung dự thảo ${docType} (${systemName}) dưới đây. Giữ nguyên ý chính, kết thúc bằng "./.". Nội dung gốc:${NL}${currentContent}`;
+    } else {
+      instruction = `Hãy soạn thảo nội dung chính của ${docType} thuộc ${systemName}. Trích yếu: "${subject}". Yêu cầu chi tiết: "${prompt}". Trình bày theo từng đoạn văn hành chính mạch lạc, khách quan, chuẩn mực, đoạn cuối kết thúc bằng "./.". Không thêm lời dẫn đầu hoặc cuối.`;
+    }
+
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: instruction,
+    });
+
+    const rawText = response.text || "";
+    const paragraphs = rawText
+      .split(NL)
+      .map((line) => line.replace(/^\s*[-*•]+\s*/, "").trim())
+      .filter((line) => line.length > 0);
+
+    return NextResponse.json({
+      paragraphs: paragraphs.length > 0 ? paragraphs : [rawText.trim()],
+    });
+  } catch (err) {
+    console.error("AI draft error:", err);
+    return NextResponse.json(
+      {
+        error: "Không thể tạo nội dung bằng AI lúc này.",
+        paragraphs: [
+          "Đề nghị các đơn vị căn cứ chức năng, nhiệm vụ được giao tổ chức triển khai thực hiện nghiêm túc, đúng quy định.",
+          "Báo cáo kết quả thực hiện về cơ quan thường trực để tổng hợp, theo dõi theo quy định./.",
+        ],
+        notice: "Đã chuyển sang dự thảo dự phòng do kết nối AI gặp sự cố tạm thời.",
+      },
+      { status: 200 }
+    );
+  }
 }

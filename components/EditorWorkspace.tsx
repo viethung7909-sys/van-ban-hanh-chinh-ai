@@ -408,4 +408,243 @@ export default function EditorWorkspace({
         </div>
 
         {/* Cột giữa: Trang A4 chuẩn thể thức */}
-        <div className="xl:col-
+        <div className="xl:col-span-6 flex flex-col items-center overflow-x-auto pb-8">
+          <div id="printable-a4" className="a4-sheet border border-slate-200">
+            {/* Phần đầu Quốc hiệu / Tiêu ngữ */}
+            <div className="grid grid-cols-12 gap-2 text-center mb-5">
+              <div className="col-span-5">
+                <div className="text-[12pt] uppercase leading-snug">{agencyParent}</div>
+                <div className="text-[13pt] font-bold uppercase leading-snug">{agencyName}</div>
+                <div className="w-24 border-b border-black mx-auto my-1" />
+                <div className="text-[13pt] mt-1">Số: {docNumber}</div>
+              </div>
+
+              <div className="col-span-7">
+                <div className="text-[12pt] font-bold uppercase leading-snug">
+                  {currentSystem.headerRightTop}
+                </div>
+                {currentSystem.headerRightBottom ? (
+                  <>
+                    <div className="text-[13pt] font-bold leading-snug">
+                      {currentSystem.headerRightBottom}
+                    </div>
+                    <div className="w-40 border-b border-black mx-auto my-1" />
+                  </>
+                ) : (
+                  <div className="text-[12pt] tracking-widest my-1">* * *</div>
+                )}
+                <div className="text-[13pt] italic mt-1">{locationDate}</div>
+              </div>
+            </div>
+
+            {/* Tên loại & Trích yếu */}
+            <div className="text-center my-4">
+              {currentDocType.id.startsWith("cong-van") ? (
+                <div className="text-[13pt] font-bold">{subject}</div>
+              ) : (
+                <>
+                  <div className="text-[14pt] font-bold uppercase">{currentDocType.name}</div>
+                  <div className="text-[14pt] font-bold mt-1">{subject}</div>
+                  <div className="w-32 border-b border-black mx-auto mt-2" />
+                </>
+              )}
+            </div>
+
+            {/* Căn cứ ban hành (có thể sửa trực tiếp) */}
+            {basesText.trim() && (
+              <div className="mb-3">
+                <textarea
+                  value={basesText}
+                  onChange={(e) => setBasesText(e.target.value)}
+                  rows={Math.max(2, basesText.split(NL).length)}
+                  className="w-full resize-none border-0 bg-transparent p-0 italic text-[14pt] leading-[1.45] focus:outline-none focus:bg-amber-50/40 rounded"
+                />
+              </div>
+            )}
+
+            {/* Nội dung chính văn bản (soạn thảo trực tiếp trên trang A4) */}
+            <div className="my-2">
+              <textarea
+                value={bodyText}
+                onChange={(e) => setBodyText(e.target.value)}
+                rows={16}
+                className="w-full resize-y border-0 bg-transparent p-0 text-[14pt] leading-[1.45] text-justify focus:outline-none focus:bg-blue-50/30 rounded"
+              />
+            </div>
+
+            {/* Nơi nhận & Chữ ký */}
+            <div className="grid grid-cols-12 gap-4 mt-6 pt-2">
+              <div className="col-span-6 text-[12pt]">
+                <div className="font-bold italic">Nơi nhận:</div>
+                <textarea
+                  value={recipients}
+                  onChange={(e) => setRecipients(e.target.value)}
+                  rows={4}
+                  className="w-full resize-none border-0 bg-transparent p-0 text-[11.5pt] leading-snug focus:outline-none focus:bg-slate-50 rounded"
+                />
+              </div>
+
+              <div className="col-span-6 text-center">
+                <div className="text-[13pt] font-bold uppercase whitespace-pre-line leading-snug">
+                  {signerAuth}
+                </div>
+                <div className="h-20" />
+                <div className="text-[14pt] font-bold">{signerName}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Cột phải: Trợ lý AI, Văn bản mới cập nhật, Kiểm tra thể thức */}
+        <div className="xl:col-span-3 space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50 text-xs font-bold">
+              <button
+                onClick={() => setActiveRightTab("ai")}
+                className={`py-3 flex items-center justify-center gap-1 border-b-2 transition ${
+                  activeRightTab === "ai"
+                    ? "border-brand-700 text-brand-700 bg-white"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Trợ lý AI</span>
+              </button>
+              <button
+                onClick={() => setActiveRightTab("legal")}
+                className={`py-3 flex items-center justify-center gap-1 border-b-2 transition ${
+                  activeRightTab === "legal"
+                    ? "border-brand-700 text-brand-700 bg-white"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Văn bản mới</span>
+              </button>
+              <button
+                onClick={() => setActiveRightTab("check")}
+                className={`py-3 flex items-center justify-center gap-1 border-b-2 transition ${
+                  activeRightTab === "check"
+                    ? "border-brand-700 text-brand-700 bg-white"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <FileCheck2 className="h-3.5 w-3.5" />
+                <span>Thể thức</span>
+              </button>
+            </div>
+
+            {/* Tab 1: Trợ lý AI biên tập */}
+            {activeRightTab === "ai" && (
+              <div className="p-4 space-y-3.5">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Nhập yêu cầu hoặc nội dung tóm tắt, AI sẽ triển khai thành văn bản{" "}
+                  <strong>{currentDocType.name}</strong> chuẩn văn phong công vụ.
+                </p>
+
+                <textarea
+                  rows={4}
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  placeholder="Ví dụ: Soạn tờ trình xin phê duyệt kinh phí mua sắm thiết bị chuyển đổi số quý III năm 2026..."
+                  className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
+                />
+
+                <button
+                  onClick={() => handleRunAI("generate")}
+                  disabled={aiLoading}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-brand-700 py-2.5 text-xs font-bold text-white hover:bg-brand-800 transition disabled:opacity-60"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>{aiLoading ? "AI đang soạn thảo..." : "Tạo dự thảo văn bản bằng AI"}</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => handleRunAI("polish")}
+                    disabled={aiLoading}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    <Wand2 className="h-3.5 w-3.5 text-brand-700" />
+                    <span>Chuẩn hóa văn phong</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleRunAI("bases")}
+                    disabled={aiLoading}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    <BookOpenCheck className="h-3.5 w-3.5 text-brand-700" />
+                    <span>Gợi ý căn cứ</span>
+                  </button>
+                </div>
+
+                {aiNotice && (
+                  <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-800">
+                    {aiNotice}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab 2: Dữ liệu văn bản mới cập nhật từ web chính thống */}
+            {activeRightTab === "legal" && (
+              <div className="p-4 space-y-3 max-h-[540px] overflow-y-auto">
+                <div className="text-[11px] text-slate-500">
+                  Bấm <strong>+ Chèn căn cứ</strong> để đưa thẳng văn bản vào phần căn cứ pháp lý của trang A4:
+                </div>
+
+                {legalUpdates.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 p-3 hover:border-brand-300 transition space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-brand-700">{item.doc_code}</span>
+                      <span className="text-[10px] text-slate-400">{item.issued_date}</span>
+                    </div>
+                    <div className="text-xs font-semibold text-slate-800">{item.title}</div>
+                    <p className="text-[11px] text-slate-500 line-clamp-2">{item.summary}</p>
+                    <button
+                      onClick={() => handleInsertLegalBase(item)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-brand-700 hover:bg-red-100 transition"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Chèn căn cứ vào văn bản</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Tab 3: Kiểm tra thể thức tự động */}
+            {activeRightTab === "check" && (
+              <div className="p-4 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800 mb-1">
+                  Đối soát thể thức ({currentSystem.regulation})
+                </div>
+                {complianceChecks.map((chk, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex items-start gap-2 rounded-xl p-2.5 text-xs border ${
+                      chk.ok
+                        ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+                        : "bg-amber-50 border-amber-200 text-amber-900"
+                    }`}
+                  >
+                    {chk.ok ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    )}
+                    <span>{chk.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

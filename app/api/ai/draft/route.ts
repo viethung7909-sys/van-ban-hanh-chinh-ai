@@ -42,7 +42,14 @@ export async function POST(req: Request) {
     const ai = new GoogleGenAI({ apiKey });
 
     const validPdfs: PdfPayload[] = Array.isArray(pdfAttachments)
-      ? pdfAttachments.filter((p) => p && typeof p.base64 === "string" && p.base64.length > 0).slice(0, 3)
+      ? pdfAttachments
+          .filter(
+            (p) =>
+              p &&
+              typeof p.base64 === "string" &&
+              p.base64.trim().length > 0
+          )
+          .slice(0, 3)
       : [];
 
     const pdfNote =
@@ -54,7 +61,7 @@ export async function POST(req: Request) {
 
     const refBlock =
       referenceDocs && referenceDocs.trim()
-        ? `${NL}--- NỘI DUNG VĂN BẢN CĂN CỨ ---${NL}${referenceDocs.slice(0, 15000)}${NL}--- HẾT NỘI DUNG CĂN CỨ ---${NL}`
+        ? `${NL}--- NỘI DUNG VĂN BẢN CĂN CỨ ---${NL}${referenceDocs.slice(0, 25000)}${NL}--- HẾT NỘI DUNG CĂN CỨ ---${NL}`
         : "";
 
     let instruction = "";
@@ -121,7 +128,7 @@ export async function POST(req: Request) {
             "Báo cáo kết quả thực hiện về cơ quan thường trực để tổng hợp, theo dõi theo quy định./.",
           ],
           notice:
-            "AI trả về nội dung rỗng (có thể do tệp PDF quá dài hoặc nhiều trang). Hãy thử tách bớt trang PDF hoặc thu gọn yêu cầu.",
+            "AI trả về nội dung rỗng (có thể do tệp PDF quá dài hoặc nhiều trang). Hãy thử cắt bớt trang PDF hoặc dán trực tiếp nội dung văn bản căn cứ.",
         },
         { status: 200 }
       );
@@ -129,7 +136,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ paragraphs });
   } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : "Lỗi kết nối Gemini API";
+    const errMsg =
+      err instanceof Error ? err.message : "Lỗi kết nối Gemini API";
     console.error("AI draft error:", err);
     return NextResponse.json(
       {

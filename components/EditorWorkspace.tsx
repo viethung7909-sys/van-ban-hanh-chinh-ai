@@ -592,7 +592,7 @@ export default function EditorWorkspace({
       }
     } catch {
       setAiNotice(
-        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF lớn vượt giới hạn request của Vercel, hãy thử tệp nhẹ hơn hoặc dùng nút Soạn tự động từ tài liệu căn cứ ở mục 3)."
+        "Không thể kết nối máy chủ AI (có thể dung lượng tệp PDF lớn vượt giới hạn request của Vercel, hãy thử tệp nhẹ hơn hoặc dùng nút Dựng từ căn cứ ở mục 3)."
       );
     } finally {
       setAiLoading(false);

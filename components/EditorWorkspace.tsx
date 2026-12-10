@@ -30,10 +30,10 @@ interface ExtraDocType {
   id: string;
   name: string;
   code: string;
-  note: string;
+  note?: string;
   defaultSubject: string;
-  defaultBases: string[];
-  defaultBody: string[];
+  defaultBases?: string[];
+  defaultBody?: string[];
 }
 
 interface PdfAttachment {
@@ -243,7 +243,11 @@ function buildDraftFromDocTypeAndContext(params: {
       "I. KẾT QUẢ THỰC HIỆN VÀ SỐ LIỆU, NỘI DUNG TRỌNG TÂM",
       ...bulletLines.slice(0, 4),
       "II. TỒN TẠI, HẠN CHẾ VÀ KIẾN NGHỊ, ĐỀ XUẤT",
-      ...(bulletLines.length > 4 ? bulletLines.slice(4) : ["4. Đề nghị cấp có thẩm quyền xem xét, chỉ đạo để bảo đảm tiến độ và chất lượng triển khai."]),
+      ...(bulletLines.length > 4
+        ? bulletLines.slice(4)
+        : [
+            "4. Đề nghị cấp có thẩm quyền xem xét, chỉ đạo để bảo đảm tiến độ và chất lượng triển khai.",
+          ]),
       "Trên đây là báo cáo nội dung công việc; kính tổng hợp, theo dõi và chỉ đạo./.",
     ];
   } else if (docTypeId.includes("to-trinh")) {
@@ -254,14 +258,17 @@ function buildDraftFromDocTypeAndContext(params: {
       "2. Nội dung xin phê duyệt / quyết định:",
       ...(bulletLines.length > 3
         ? bulletLines.slice(3, 6)
-        : ["Đề nghị phê duyệt chủ trương, phạm vi và nguồn lực triển khai phù hợp với quy định hiện hành."]),
+        : [
+            "Đề nghị phê duyệt chủ trương, phạm vi và nguồn lực triển khai phù hợp với quy định hiện hành.",
+          ]),
       `${agencyName.trim() || "Đơn vị"} kính trình xem xét, quyết định./.`,
     ];
   } else if (docTypeId.includes("ke-hoach") || docTypeId.includes("phuong-an")) {
     suggestedBody = [
       `Nhằm thực hiện hiệu quả nội dung "${cleanSubject}" theo ${sourceLabel}, kế hoạch triển khai được xác định như sau:`,
       "I. MỤC ĐÍCH, YÊU CẦU",
-      bulletLines[0] || "1. Quán triệt và thực hiện nghiêm túc các nội dung trọng tâm, bảo đảm tiến độ và chất lượng.",
+      bulletLines[0] ||
+        "1. Quán triệt và thực hiện nghiêm túc các nội dung trọng tâm, bảo đảm tiến độ và chất lượng.",
       "II. NỘI DUNG, NHIỆM VỤ VÀ TIẾN ĐỘ THỰC HIỆN",
       ...bulletLines.slice(1),
       "III. TỔ CHỨC THỰC HIỆN",
@@ -317,22 +324,22 @@ export default function EditorWorkspace({
   const [customCode, setCustomCode] = useState("");
   const [customPurpose, setCustomPurpose] = useState("");
 
-  const availableDocTypes = useMemo(() => {
-    const baseList = currentSystem.docTypes.map((d) => ({
+  const availableDocTypes = useMemo<ExtraDocType[]>(() => {
+    const baseList: ExtraDocType[] = currentSystem.docTypes.map((d) => ({
       id: d.id,
       name: d.name,
       code: d.code,
-      note: d.note,
+      note: d.note || "",
       defaultSubject: d.defaultSubject,
-      defaultBases: d.defaultBases,
-      defaultBody: d.defaultBody,
+      defaultBases: d.defaultBases || [],
+      defaultBody: d.defaultBody || [],
     }));
     const extraList = systemId === "hanh-chinh" ? EXTRA_HANH_CHINH_TYPES : [];
     return [...baseList, ...extraList, ...customTypes];
   }, [currentSystem, systemId, customTypes]);
 
   const [docTypeId, setDocTypeId] = useState<string>(availableDocTypes[0].id);
-  const currentDocType = useMemo(() => {
+  const currentDocType = useMemo<ExtraDocType>(() => {
     return (
       availableDocTypes.find((d) => d.id === docTypeId) || availableDocTypes[0]
     );
@@ -344,8 +351,12 @@ export default function EditorWorkspace({
   const [docNumber, setDocNumber] = useState(`125/${currentDocType.code}-VP`);
   const [locationDate, setLocationDate] = useState("Hà Nội, ngày 08 tháng 12 năm 2026");
   const [subject, setSubject] = useState(currentDocType.defaultSubject);
-  const [basesText, setBasesText] = useState(currentDocType.defaultBases.join(NL));
-  const [bodyText, setBodyText] = useState(currentDocType.defaultBody.join(PARA_SEP));
+  const [basesText, setBasesText] = useState(
+    (currentDocType.defaultBases || []).join(NL)
+  );
+  const [bodyText, setBodyText] = useState(
+    (currentDocType.defaultBody || []).join(PARA_SEP)
+  );
   const [signerAuth, setSignerAuth] = useState(`KT. GIÁM ĐỐC${NL}PHÓ GIÁM ĐỐC`);
   const [signerName, setSignerName] = useState("Nguyễn Văn A");
   const [recipients, setRecipients] = useState(
@@ -400,8 +411,8 @@ export default function EditorWorkspace({
     setAgencyName(sysCfg.headerLeftBottom);
     setDocNumber(`125/${firstDoc.code}-VP`);
     setSubject(firstDoc.defaultSubject);
-    setBasesText(firstDoc.defaultBases.join(NL));
-    setBodyText(firstDoc.defaultBody.join(PARA_SEP));
+    setBasesText((firstDoc.defaultBases || []).join(NL));
+    setBodyText((firstDoc.defaultBody || []).join(PARA_SEP));
     setSignerAuth(newSys === "dang" ? `T/M BAN THƯỜNG VỤ${NL}BÍ THƯ` : "GIÁM ĐỐC");
   };
 
@@ -414,8 +425,8 @@ export default function EditorWorkspace({
         applyContextToDraft(found, subject, referenceDocs, uploadedFileNames, false);
       } else {
         setSubject(found.defaultSubject);
-        setBasesText(found.defaultBases.join(NL));
-        setBodyText(found.defaultBody.join(PARA_SEP));
+        setBasesText((found.defaultBases || []).join(NL));
+        setBodyText((found.defaultBody || []).join(PARA_SEP));
       }
     }
   };
@@ -450,11 +461,17 @@ export default function EditorWorkspace({
     setDocTypeId(newId);
     setDocNumber(`125/${cleanCode}-VP`);
     if (referenceDocs.trim() || uploadedFileNames.length > 0) {
-      applyContextToDraft(created, created.defaultSubject, referenceDocs, uploadedFileNames, false);
+      applyContextToDraft(
+        created,
+        created.defaultSubject,
+        referenceDocs,
+        uploadedFileNames,
+        false
+      );
     } else {
       setSubject(created.defaultSubject);
-      setBasesText(created.defaultBases.join(NL));
-      setBodyText(created.defaultBody.join(PARA_SEP));
+      setBasesText((created.defaultBases || []).join(NL));
+      setBodyText((created.defaultBody || []).join(PARA_SEP));
     }
     setCustomName("");
     setCustomCode("");

@@ -13,6 +13,9 @@ import {
   BookOpenCheck,
   Wand2,
   Building2,
+  Upload,
+  FileText,
+  Trash2,
 } from "lucide-react";
 import { SYSTEMS, SystemId } from "@/lib/docTemplates";
 import { LegalUpdateItem } from "@/components/LandingSection";
@@ -23,8 +26,126 @@ interface EditorWorkspaceProps {
   onOpenAuth: () => void;
 }
 
+interface ExtraDocType {
+  id: string;
+  name: string;
+  code: string;
+  note: string;
+  defaultSubject: string;
+  defaultBases: string[];
+  defaultBody: string[];
+}
+
 const NL = String.fromCharCode(10);
 const PARA_SEP = NL + NL;
+
+const EXTRA_HANH_CHINH_TYPES: ExtraDocType[] = [
+  {
+    id: "thong-bao-hc",
+    name: "THÔNG BÁO",
+    code: "TB",
+    note: "Thông báo kết luận, lịch họp, chủ trương",
+    defaultSubject: "Thông báo kết luận của Lãnh đạo tại cuộc họp giao ban công tác tháng",
+    defaultBases: [],
+    defaultBody: [
+      "Ngày ... tháng ... năm 2026, tại trụ sở cơ quan, đồng chí ... chủ trì cuộc họp giao ban đánh giá tình hình thực hiện nhiệm vụ.",
+      "Sau khi nghe báo cáo và ý kiến thảo luận của các đại biểu dự họp, đồng chí chủ trì cuộc họp kết luận như sau:",
+      "1. Đánh giá chung: Các đơn vị đã chủ động bám sát chương trình công tác, hoàn thành cơ bản các nhiệm vụ trọng tâm đề ra.",
+      "2. Nhiệm vụ trọng tâm thời gian tới: Giao Văn phòng theo dõi, đôn đốc và tổng hợp báo cáo kết quả thực hiện.",
+      "Văn phòng thông báo để các cơ quan, đơn vị biết và tổ chức thực hiện./.",
+    ],
+  },
+  {
+    id: "bien-ban-hc",
+    name: "BIÊN BẢN",
+    code: "BB",
+    note: "Biên bản họp, bàn giao, kiểm tra",
+    defaultSubject: "Biên bản cuộc họp triển khai nhiệm vụ công tác",
+    defaultBases: [],
+    defaultBody: [
+      "Hôm nay, vào lúc ... giờ ... ngày ... tháng ... năm 2026, tại ..., chúng tôi gồm:",
+      "1. Chủ trì: Ông/Bà ... - Chức vụ: ...",
+      "2. Thư ký: Ông/Bà ... - Chức vụ: ...",
+      "3. Thành phần tham dự: Đại diện các phòng, ban, đơn vị liên quan.",
+      "Nội dung cuộc họp: Thảo luận, thống nhất phương án triển khai nhiệm vụ theo kế hoạch.",
+      "Cuộc họp kết thúc vào lúc ... giờ ... cùng ngày. Biên bản được thông qua trước toàn thể cuộc họp và nhất trí ký tên./.",
+    ],
+  },
+  {
+    id: "giay-moi-hc",
+    name: "GIẤY MỜI",
+    code: "GM",
+    note: "Giấy mời họp, hội nghị, làm việc",
+    defaultSubject: "Về việc mời dự Hội nghị triển khai công tác",
+    defaultBases: [],
+    defaultBody: [
+      "Trân trọng kính mời đồng chí tới dự Hội nghị triển khai nhiệm vụ công tác trọng tâm.",
+      "1. Thời gian: ... giờ ..., ngày ... tháng ... năm 2026.",
+      "2. Địa điểm: Phòng họp tầng ..., trụ sở cơ quan.",
+      "3. Thành phần: Đại diện lãnh đạo các đơn vị trực thuộc.",
+      "Đề nghị các đại biểu sắp xếp thời gian tham dự đầy đủ, đúng thành phần./.",
+    ],
+  },
+  {
+    id: "phuong-an-hc",
+    name: "PHƯƠNG ÁN",
+    code: "PA",
+    note: "Phương án tổ chức, bảo đảm an toàn",
+    defaultSubject: "Phương án tổ chức thực hiện nhiệm vụ chuyên môn",
+    defaultBases: [
+      "Căn cứ chức năng, nhiệm vụ và quyền hạn của cơ quan;",
+      "Căn cứ tình hình thực tế và yêu cầu nhiệm vụ công tác năm 2026;",
+    ],
+    defaultBody: [
+      "I. MỤC ĐÍCH, YÊU CẦU",
+      "Bảo đảm triển khai đồng bộ, an toàn, tiết kiệm và đạt hiệu quả cao nhất theo đúng quy định.",
+      "II. NỘI DUNG PHƯƠNG ÁN",
+      "1. Phân công lực lượng, phương tiện và trách nhiệm cụ thể cho từng bộ phận.",
+      "2. Quy trình phối hợp xử lý các tình huống phát sinh trong quá trình thực hiện.",
+      "III. TỔ CHỨC THỰC HIỆN",
+      "Các đơn vị liên quan căn cứ phương án này chủ động triển khai thực hiện nghiêm túc./.",
+    ],
+  },
+  {
+    id: "de-an-hc",
+    name: "ĐỀ ÁN",
+    code: "ĐA",
+    note: "Đề án đổi mới, chuyển đổi số, tổ chức",
+    defaultSubject: "Đề án nâng cao chất lượng cải cách hành chính và chuyển đổi số",
+    defaultBases: [
+      "Căn cứ các nghị quyết, quyết định của cấp có thẩm quyền về cải cách hành chính nhà nước;",
+      "Căn cứ yêu cầu nhiệm vụ phát triển trong giai đoạn mới;",
+    ],
+    defaultBody: [
+      "I. SỰ CẦN THIẾT VÀ CĂN CỨ XÂY DỰNG ĐỀ ÁN",
+      "Trình bày thực trạng, những kết quả đạt được, hạn chế tồn tại và yêu cầu đặt ra.",
+      "II. MỤC TIÊU, NHIỆM VỤ VÀ GIẢI PHÁP CHỦ YẾU",
+      "Xác định mục tiêu tổng quát, mục tiêu cụ thể và các nhóm giải pháp đột phá.",
+      "III. KINH PHÍ VÀ TỔ CHỨC THỰC HIỆN",
+      "Phân công trách nhiệm chủ trì, phối hợp và lộ trình thực hiện cụ thể./.",
+    ],
+  },
+  {
+    id: "quy-che-hc",
+    name: "QUY CHẾ",
+    code: "QC",
+    note: "Quy chế làm việc, phối hợp, chi tiêu",
+    defaultSubject: "Quy chế làm việc và phối hợp công tác",
+    defaultBases: [
+      "Căn cứ quy định của pháp luật hiện hành về tổ chức và hoạt động của cơ quan;",
+      "Xét đề nghị của Chánh Văn phòng;",
+    ],
+    defaultBody: [
+      "Chương I. QUY ĐỊNH CHUNG",
+      "Điều 1. Phạm vi điều chỉnh và đối tượng áp dụng.",
+      "Điều 2. Nguyên tắc làm việc và chế độ trách nhiệm.",
+      "Chương II. TRÁCH NHIỆM, PHẠM VI GIẢI QUYẾT CÔNG VIỆC",
+      "Điều 3. Trách nhiệm của người đứng đầu và cấp phó.",
+      "Chương III. TỔ CHỨC THỰC HIỆN",
+      "Điều 4. Các bộ phận, cá nhân liên quan chịu trách nhiệm thi hành Quy chế này./.",
+    ],
+  },
+];
 
 export default function EditorWorkspace({
   legalUpdates,
@@ -34,12 +155,32 @@ export default function EditorWorkspace({
   const [systemId, setSystemId] = useState<SystemId>("hanh-chinh");
   const currentSystem = SYSTEMS[systemId];
 
-  const [docTypeId, setDocTypeId] = useState<string>(currentSystem.docTypes[0].id);
+  const [customTypes, setCustomTypes] = useState<ExtraDocType[]>([]);
+  const [showCustomModal, setShowCustomModal] = useState(false);
+  const [customName, setCustomName] = useState("");
+  const [customCode, setCustomCode] = useState("");
+  const [customPurpose, setCustomPurpose] = useState("");
+
+  const availableDocTypes = useMemo(() => {
+    const baseList = currentSystem.docTypes.map((d) => ({
+      id: d.id,
+      name: d.name,
+      code: d.code,
+      note: d.note,
+      defaultSubject: d.defaultSubject,
+      defaultBases: d.defaultBases,
+      defaultBody: d.defaultBody,
+    }));
+    const extraList = systemId === "hanh-chinh" ? EXTRA_HANH_CHINH_TYPES : [];
+    return [...baseList, ...extraList, ...customTypes];
+  }, [currentSystem, systemId, customTypes]);
+
+  const [docTypeId, setDocTypeId] = useState<string>(availableDocTypes[0].id);
   const currentDocType = useMemo(() => {
     return (
-      currentSystem.docTypes.find((d) => d.id === docTypeId) || currentSystem.docTypes[0]
+      availableDocTypes.find((d) => d.id === docTypeId) || availableDocTypes[0]
     );
-  }, [currentSystem, docTypeId]);
+  }, [availableDocTypes, docTypeId]);
 
   // Thông tin cơ quan & thể thức
   const [agencyParent, setAgencyParent] = useState(currentSystem.headerLeftTop);
@@ -54,6 +195,10 @@ export default function EditorWorkspace({
   const [recipients, setRecipients] = useState(
     `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
   );
+
+  // Tài liệu căn cứ do người dùng tải lên / dán vào cho AI đọc
+  const [referenceDocs, setReferenceDocs] = useState("");
+  const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
 
   // AI Panel
   const [aiPrompt, setAiPrompt] = useState("");
@@ -77,13 +222,88 @@ export default function EditorWorkspace({
 
   const handleSelectDocType = (newDocId: string) => {
     setDocTypeId(newDocId);
-    const found = currentSystem.docTypes.find((d) => d.id === newDocId);
+    const found = availableDocTypes.find((d) => d.id === newDocId);
     if (found) {
       setDocNumber(`125/${found.code}-VP`);
       setSubject(found.defaultSubject);
       setBasesText(found.defaultBases.join(NL));
       setBodyText(found.defaultBody.join(PARA_SEP));
     }
+  };
+
+  const handleCreateCustomDocType = () => {
+    const cleanName = customName.trim().toUpperCase();
+    if (!cleanName) return;
+    const cleanCode =
+      customCode.trim().toUpperCase() ||
+      cleanName
+        .split(" ")
+        .map((w) => w[0])
+        .join("")
+        .slice(0, 4);
+    const newId = `custom-${Date.now()}`;
+    const created: ExtraDocType = {
+      id: newId,
+      name: cleanName,
+      code: cleanCode,
+      note: customPurpose.trim() || "Mẫu tự tạo theo mục đích",
+      defaultSubject: customPurpose.trim() || `Về việc triển khai ${cleanName.toLowerCase()}`,
+      defaultBases: [
+        "Căn cứ chức năng, nhiệm vụ và quyền hạn của cơ quan;",
+        "Căn cứ yêu cầu thực tế triển khai công việc;",
+      ],
+      defaultBody: [
+        "1. Nội dung triển khai: Trình bày cụ thể mục đích, yêu cầu và phương án thực hiện.",
+        "2. Tổ chức thực hiện: Đề nghị các bộ phận, cá nhân liên quan căn cứ chức năng nhiệm vụ phối hợp triển khai nghiêm túc./.",
+      ],
+    };
+    setCustomTypes((prev) => [...prev, created]);
+    setDocTypeId(newId);
+    setDocNumber(`125/${cleanCode}-VP`);
+    setSubject(created.defaultSubject);
+    setBasesText(created.defaultBases.join(NL));
+    setBodyText(created.defaultBody.join(PARA_SEP));
+    setCustomName("");
+    setCustomCode("");
+    setCustomPurpose("");
+    setShowCustomModal(false);
+  };
+
+  const handleUploadReferenceFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const newNames: string[] = [];
+    const extractedParts: string[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      newNames.push(file.name);
+      try {
+        const raw = await file.text();
+        const cleaned = raw
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (cleaned.length > 20) {
+          extractedParts.push(`[Tài liệu: ${file.name}]${NL}${cleaned.slice(0, 8000)}`);
+        } else {
+          extractedParts.push(
+            `[Tài liệu đính kèm: ${file.name}] (Nếu là file PDF/DOCX định dạng nhị phân, hãy dán thêm đoạn nội dung chính vào ô bên dưới để AI phân tích sâu nhất).`
+          );
+        }
+      } catch {
+        extractedParts.push(`[Tài liệu: ${file.name}]`);
+      }
+    }
+
+    setUploadedFileNames((prev) => [...prev, ...newNames]);
+    setReferenceDocs((prev) =>
+      [prev.trim(), ...extractedParts].filter(Boolean).join(PARA_SEP)
+    );
+    e.target.value = "";
   };
 
   const handleRunAI = async (action: "generate" | "polish" | "bases") => {
@@ -100,6 +320,7 @@ export default function EditorWorkspace({
           subject,
           prompt: aiPrompt || subject,
           currentContent: bodyText,
+          referenceDocs,
         }),
       });
       const data = await res.json();
@@ -199,9 +420,7 @@ export default function EditorWorkspace({
 
         <div style="text-align: center; margin-top: 16pt; margin-bottom: 12pt;">
           ${
-            currentDocType.id === "cong-van" ||
-            currentDocType.id === "cong-van-dang" ||
-            currentDocType.id === "cong-van-qd"
+            currentDocType.id.startsWith("cong-van")
               ? `<div style="font-size: 13pt; font-weight: bold;">${subject}</div>`
               : `<div style="font-size: 14pt; font-weight: bold;">${currentDocType.name}</div>
                  <div style="font-size: 14pt; font-weight: bold; margin-top: 4pt;">${subject}</div>`
@@ -287,11 +506,63 @@ export default function EditorWorkspace({
         {/* Cột trái: Loại văn bản & Thông tin hành chính */}
         <div className="xl:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-              1. Chọn loại văn bản ({currentSystem.badge})
-            </h3>
-            <div className="grid grid-cols-2 gap-2">
-              {currentSystem.docTypes.map((dt) => (
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                1. Loại văn bản ({availableDocTypes.length} mẫu)
+              </h3>
+              <button
+                onClick={() => setShowCustomModal((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-bold text-brand-700 hover:bg-red-100 transition"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Tự tạo loại</span>
+              </button>
+            </div>
+
+            {showCustomModal && (
+              <div className="mb-3 rounded-xl border border-brand-200 bg-red-50/40 p-3 space-y-2">
+                <div className="text-[11px] font-bold text-brand-800">
+                  Thêm loại văn bản theo mục đích riêng
+                </div>
+                <input
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="Tên loại (VD: GIẤY XÁC NHẬN, BÁO CÁO NHANH...)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={customCode}
+                    onChange={(e) => setCustomCode(e.target.value)}
+                    placeholder="Ký hiệu (VD: GXN)"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    value={customPurpose}
+                    onChange={(e) => setCustomPurpose(e.target.value)}
+                    placeholder="Mục đích sử dụng"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    onClick={() => setShowCustomModal(false)}
+                    className="rounded-lg px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    onClick={handleCreateCustomDocType}
+                    className="rounded-lg bg-brand-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-brand-800"
+                  >
+                    Tạo & Áp dụng
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 max-h-[260px] overflow-y-auto pr-0.5">
+              {availableDocTypes.map((dt) => (
                 <button
                   key={dt.id}
                   onClick={() => handleSelectDocType(dt.id)}
@@ -534,19 +805,74 @@ export default function EditorWorkspace({
               </button>
             </div>
 
-            {/* Tab 1: Trợ lý AI biên tập */}
+            {/* Tab 1: Trợ lý AI biên tập & Đọc tài liệu căn cứ */}
             {activeRightTab === "ai" && (
               <div className="p-4 space-y-3.5">
+                {/* Khu vực tải lên / dán tài liệu căn cứ */}
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                      <FileText className="h-3.5 w-3.5 text-brand-700" />
+                      <span>Tài liệu căn cứ cho AI đọc</span>
+                    </span>
+                    <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-white border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
+                      <Upload className="h-3 w-3 text-brand-700" />
+                      <span>Tải tệp lên</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".txt,.doc,.docx,.pdf,.html,.md,.csv"
+                        onChange={handleUploadReferenceFiles}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {uploadedFileNames.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {uploadedFileNames.map((fn, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-0.5 text-[10px] font-medium text-brand-800"
+                        >
+                          {fn}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={3}
+                    value={referenceDocs}
+                    onChange={(e) => setReferenceDocs(e.target.value)}
+                    placeholder="Tải tệp lên hoặc dán trực tiếp nội dung công văn, thông tư, báo cáo gốc vào đây để AI phân tích và soạn theo..."
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-[11px] focus:border-brand-600 focus:outline-none"
+                  />
+
+                  {referenceDocs.trim() && (
+                    <button
+                      onClick={() => {
+                        setReferenceDocs("");
+                        setUploadedFileNames([]);
+                      }}
+                      className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Xóa tài liệu căn cứ</span>
+                    </button>
+                  )}
+                </div>
+
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Nhập yêu cầu hoặc nội dung tóm tắt, AI sẽ triển khai thành văn bản{" "}
+                  Nhập yêu cầu hoặc nội dung tóm tắt, AI sẽ phân tích tài liệu căn cứ và triển khai{" "}
                   <strong>{currentDocType.name}</strong> chuẩn văn phong công vụ.
                 </p>
 
                 <textarea
-                  rows={4}
+                  rows={3}
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Ví dụ: Soạn tờ trình xin phê duyệt kinh phí mua sắm thiết bị chuyển đổi số quý III năm 2026..."
+                  placeholder="Ví dụ: Căn cứ tài liệu trên, soạn báo cáo đề xuất phương án triển khai trong tháng tới..."
                   className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
                 />
 
@@ -556,7 +882,7 @@ export default function EditorWorkspace({
                   className="w-full flex items-center justify-center gap-2 rounded-xl bg-brand-700 py-2.5 text-xs font-bold text-white hover:bg-brand-800 transition disabled:opacity-60"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>{aiLoading ? "AI đang soạn thảo..." : "Tạo dự thảo văn bản bằng AI"}</span>
+                  <span>{aiLoading ? "AI đang phân tích & soạn..." : "Tạo dự thảo văn bản bằng AI"}</span>
                 </button>
 
                 <div className="grid grid-cols-2 gap-2">

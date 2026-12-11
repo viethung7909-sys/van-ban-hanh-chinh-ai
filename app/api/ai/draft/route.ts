@@ -6,6 +6,12 @@ interface PdfAttachmentInput {
   base64: string;
 }
 
+const MODEL_CANDIDATES = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+];
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -90,36 +96,55 @@ ${referenceDocs || "(Không có text dán trực tiếp, hãy đọc file PDF đ
       }
     }
 
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0.3,
-            maxOutputTokens: 4096,
-          },
-        }),
-      }
-    );
+    let lastErrorText = "";
+    let usedModel = "";
+    let result: {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    } | null = null;
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
+    for (const modelName of MODEL_CANDIDATES) {
+      const geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: 4096,
+            },
+          }),
+        }
+      );
+
+      if (geminiRes.ok) {
+        result = await geminiRes.json();
+        usedModel = modelName;
+        break;
+      }
+
+      lastErrorText = `(${geminiRes.status} - ${modelName}): ${await geminiRes.text()}`;
+      if (geminiRes.status !== 404) {
+        break;
+      }
+    }
+
+    if (!result) {
       return NextResponse.json(
         {
           paragraphs: null,
-          notice: `Lỗi từ Gemini API (${geminiRes.status}): ${errText.slice(0, 180)}`,
+          notice: `Lỗi từ Gemini API ${lastErrorText.slice(0, 220)}`,
         },
         { status: 200 }
       );
     }
 
-    const result = await geminiRes.json();
     const rawOutput: string =
       result?.candidates?.[0]?.content?.parts
-        ?.map((p: { text?: string }) => p.text || "")
+        ?.map((p) => p.text || "")
         .join("\n") || "";
 
     const cleanedLines = rawOutput
@@ -133,7 +158,8 @@ ${referenceDocs || "(Không có text dán trực tiếp, hãy đọc file PDF đ
       return NextResponse.json(
         {
           paragraphs: null,
-          notice: "AI không trích xuất được nội dung từ tài liệu. Hãy thử giảm số trang PDF hoặc kiểm tra lại file.",
+          notice:
+            "AI không trích xuất được nội dung từ tài liệu. Hãy thử giảm số trang PDF hoặc kiểm tra lại file.",
         },
         { status: 200 }
       );
@@ -143,14 +169,16 @@ ${referenceDocs || "(Không có text dán trực tiếp, hãy đọc file PDF đ
       paragraphs: cleanedLines,
       notice:
         pdfAttachments.length > 0
-          ? `Đã đọc trực tiếp ${pdfAttachments.length} tệp PDF và dựng nội dung ${docType}.`
-          : `Đã dựng nội dung ${docType} thành công.`,
+          ? `Đã đọc trực tiếp ${pdfAttachments.length} tệp PDF bằng ${usedModel} và dựng nội dung ${docType}.`
+          : `Đã dựng nội dung ${docType} thành công bằng ${usedModel}.`,
     });
   } catch (error) {
     return NextResponse.json(
       {
         paragraphs: null,
-        notice: `Lỗi xử lý tại máy chủ: ${error instanceof Error ? error.message : "Không xác định"}`,
+        notice: `Lỗi xử lý tại máy chủ: ${
+          error instanceof Error ? error.message : "Không xác định"
+        }`,
       },
       { status: 200 }
     );

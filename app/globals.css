@@ -1,3 +1,8 @@
+@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 /* Chuẩn trang A4: 210mm x 297mm, lề trên 2cm, dưới 2cm, trái 3cm, phải 2cm */
 .a4-sheet {
   width: 210mm;

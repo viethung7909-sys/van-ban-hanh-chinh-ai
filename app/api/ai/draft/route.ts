@@ -1,152 +1,156 @@
-import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
+import { NextRequest, NextResponse } from "next/server";
 
-const NL = String.fromCharCode(10);
-
-interface PdfPayload {
-  name?: string;
-  mimeType?: string;
-  base64?: string;
+interface PdfAttachmentInput {
+  name: string;
+  mimeType: string;
+  base64: string;
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const {
       action = "generate",
-      systemName = "Hệ thống văn bản hành chính nhà nước",
-      docType = "Công văn",
+      systemName = "Văn bản hành chính (Nghị định 30/2020/NĐ-CP)",
+      docType = "BÁO CÁO",
       subject = "",
       prompt = "",
       currentContent = "",
       referenceDocs = "",
       pdfAttachments = [],
+    }: {
+      action?: "generate" | "polish" | "bases";
+      systemName?: string;
+      docType?: string;
+      subject?: string;
+      prompt?: string;
+      currentContent?: string;
+      referenceDocs?: string;
+      pdfAttachments?: PdfAttachmentInput[];
     } = body;
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
         {
-          error: "Chưa cấu hình GEMINI_API_KEY trên Vercel.",
-          paragraphs: [
-            "Đề nghị các đơn vị căn cứ chức năng, nhiệm vụ được giao tổ chức triển khai thực hiện nghiêm túc, đúng quy định.",
-            "Báo cáo kết quả thực hiện về cơ quan thường trực để tổng hợp, theo dõi theo quy định./.",
-          ],
+          paragraphs: null,
           notice:
-            "Chưa tìm thấy GEMINI_API_KEY trong Environment Variables trên Vercel. Vui lòng thêm biến này và Redeploy.",
+            "Chưa cấu hình biến môi trường GEMINI_API_KEY trên Vercel (Settings -> Environment Variables).",
         },
         { status: 200 }
       );
     }
-
-    const ai = new GoogleGenAI({ apiKey });
-
-    const validPdfs: PdfPayload[] = Array.isArray(pdfAttachments)
-      ? pdfAttachments
-          .filter(
-            (p) =>
-              p &&
-              typeof p.base64 === "string" &&
-              p.base64.trim().length > 0
-          )
-          .slice(0, 3)
-      : [];
-
-    const pdfNote =
-      validPdfs.length > 0
-        ? `${NL}--- CÓ ${validPdfs.length} TỆP PDF ĐÍNH KÈM TRỰC TIẾP ---${NL}${validPdfs
-            .map((p, i) => `${i + 1}. ${p.name || `Tai_lieu_${i + 1}.pdf`}`)
-            .join(NL)}${NL}`
-        : "";
-
-    const refBlock =
-      referenceDocs && referenceDocs.trim()
-        ? `${NL}--- NỘI DUNG VĂN BẢN CĂN CỨ ---${NL}${referenceDocs.slice(0, 25000)}${NL}--- HẾT NỘI DUNG CĂN CỨ ---${NL}`
-        : "";
 
     let instruction = "";
     if (action === "bases") {
-      instruction =
-        `Bạn là chuyên gia soạn thảo văn bản công vụ Việt Nam. Hãy đề xuất 3 đến 5 dòng 'Căn cứ ...;' chuẩn xác, phù hợp nhất cho loại văn bản "${docType}" thuộc "${systemName}", trích yếu: "${subject}".` +
-        (refBlock || pdfNote
-          ? ` BẮT BUỘC đối chiếu số hiệu, ngày ban hành, cơ quan ban hành và nội dung trong các TỆP PDF ĐÍNH KÈM / TÀI LIỆU CĂN CỨ để trích dẫn chuẩn xác.${pdfNote}${refBlock}`
-          : "") +
-        ` Yêu cầu: Mỗi căn cứ nằm trên một dòng riêng, bắt đầu bằng chữ "Căn cứ " và kết thúc bằng dấu chấm phẩy ";". Chỉ trả về các dòng căn cứ, không thêm tiêu đề hay giải thích.`;
+      instruction = `Bạn là chuyên viên soạn thảo văn bản công vụ Việt Nam thuộc hệ thống ${systemName}.
+Hãy trích xuất và gợi ý các dòng "Căn cứ..." chuẩn thể thức cho loại văn bản "${docType}" với trích yếu "${subject}".
+Dựa vào tài liệu đính kèm và nội dung căn cứ cung cấp, chỉ trả về các dòng bắt đầu bằng "Căn cứ ..." hoặc "Xét đề nghị ...", mỗi căn cứ trên 1 dòng, kết thúc bằng dấu chấm phẩy (;), dòng cuối cùng kết thúc bằng dấu phẩy (,). Không viết lời dẫn, không dùng markdown.`;
     } else if (action === "polish") {
-      instruction =
-        `Bạn là chuyên gia hiệu đính văn bản hành chính công vụ Việt Nam. Hãy chuẩn hóa lại văn phong, câu từ và bố cục nội dung sau cho trang trọng, chặt chẽ, đúng thể thức của "${docType}" thuộc "${systemName}" (trích yếu: "${subject}").` +
-        pdfNote +
-        refBlock +
-        `${NL}Nội dung cần chuẩn hóa:${NL}${currentContent}${NL}` +
-        `Yêu cầu: Chỉ trả về phần nội dung chính của văn bản (không lặp lại Quốc hiệu, số hiệu, nơi nhận hay chữ ký). Đoạn cuối cùng kết thúc bằng ký hiệu "./.". Mỗi đoạn văn cách nhau bằng một dòng trống.`;
+      instruction = `Bạn là chuyên viên biên tập văn bản hành chính Việt Nam thuộc hệ thống ${systemName}.
+Hãy chuẩn hóa văn phong đoạn nội dung dưới đây sang ngôn ngữ công vụ trang trọng, chính xác, rõ ý cho loại văn bản "${docType}" (trích yếu: "${subject}").
+Đoạn cuối cùng phải kết thúc bằng ký hiệu "./.". Không dùng dấu sao markdown (**), trả về từng đoạn văn cách nhau bởi một dòng trống.`;
     } else {
-      instruction =
-        `Bạn là chuyên gia soạn thảo văn bản công vụ Việt Nam. Hãy soạn thảo phần nội dung chính hoàn chỉnh, chặt chẽ, đúng văn phong hành chính cho loại văn bản "${docType}" thuộc "${systemName}".` +
-        `${NL}Trích yếu: "${subject}"` +
-        `${NL}Yêu cầu cụ thể của người soạn: "${prompt}"` +
-        (refBlock || pdfNote
-          ? `${NL}HƯỚNG DẪN ĐỌC TÀI LIỆU: Hãy đọc kỹ các TỆP PDF ĐÍNH KÈM và TÀI LIỆU CĂN CỨ, trích xuất đúng số liệu, căn cứ, mốc thời gian, nội dung và phụ lục/minh chứng liên quan để đưa vào dự thảo cho chính xác.${pdfNote}${refBlock}`
-          : "") +
-        `${NL}Yêu cầu trình bày: Chỉ viết phần nội dung chính văn bản (không viết lại Quốc hiệu, tiêu đề, căn cứ ở đầu hay phần Nơi nhận, chữ ký ở cuối). Chia bố cục rõ ràng (mở đầu, nội dung triển khai, tổ chức thực hiện). Đoạn cuối cùng kết thúc bằng ký hiệu "./.".`;
+      instruction = `Bạn là chuyên viên soạn thảo văn bản công vụ Việt Nam thuộc hệ thống ${systemName}.
+Nhiệm vụ: Đọc kỹ toàn bộ nội dung tài liệu căn cứ (bao gồm cả file PDF đính kèm nếu có) và yêu cầu của người dùng để soạn thảo hoàn chỉnh phần nội dung chính cho văn bản loại "${docType}" (trích yếu: "${subject}").
+
+Yêu cầu bắt buộc:
+1. Trích xuất đầy đủ các nhiệm vụ, mục tiêu, chỉ tiêu, số liệu, thời gian, cơ quan chủ trì/phối hợp từ tài liệu đính kèm; tuyệt đối không viết chung chung hay lặp lại nguyên văn câu lệnh yêu cầu.
+2. Bố cục rõ ràng theo đúng thể thức loại "${docType}" (ví dụ Báo cáo gồm I. Kết quả thực hiện và số liệu minh chứng; II. Tồn tại, hạn chế; III. Phương hướng, nhiệm vụ và kiến nghị, đề xuất; Phụ lục minh chứng kèm theo nếu người dùng yêu cầu).
+3. Văn phong hành chính chuẩn mực, súc tích, rõ ràng. Đoạn kết thúc phải có ký hiệu "./.".
+4. Không viết lời mở đầu như "Dưới đây là...", không dùng ký tự markdown (** hoặc ##). Trả về các đoạn văn cách nhau bởi 1 dòng trống.`;
     }
 
-    const contents: Array<
-      | string
-      | {
-          inlineData: {
-            data: string;
-            mimeType: string;
-          };
+    const parts: Array<Record<string, unknown>> = [
+      {
+        text: `${instruction}
+
+--- THÔNG TIN ĐẦU VÀO ---
+Loại văn bản: ${docType}
+Trích yếu: ${subject}
+Yêu cầu cụ thể: ${prompt || "Soạn thảo chi tiết dựa trên tài liệu căn cứ"}
+Nội dung văn bản hiện tại trên trang:
+${currentContent || "(Trống)"}
+
+Nội dung text tài liệu căn cứ:
+${referenceDocs || "(Không có text dán trực tiếp, hãy đọc file PDF đính kèm bên dưới nếu có)"}`,
+      },
+    ];
+
+    if (Array.isArray(pdfAttachments) && pdfAttachments.length > 0) {
+      for (const pdf of pdfAttachments.slice(0, 3)) {
+        if (pdf?.base64) {
+          parts.push({
+            inlineData: {
+              mimeType: pdf.mimeType || "application/pdf",
+              data: pdf.base64,
+            },
+          });
         }
-    > = [instruction];
-
-    for (const pdf of validPdfs) {
-      contents.push({
-        inlineData: {
-          data: pdf.base64 as string,
-          mimeType: pdf.mimeType || "application/pdf",
-        },
-      });
+      }
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash-lite",
-      contents,
-    });
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            temperature: 0.3,
+            maxOutputTokens: 4096,
+          },
+        }),
+      }
+    );
 
-    const rawText = response.text || "";
-    const paragraphs = rawText
-      .split(NL)
-      .map((line) => line.replace(/^\s*[-*•]+\s*/, "").trim())
-      .filter((line) => line.length > 0);
-
-    if (paragraphs.length === 0) {
+    if (!geminiRes.ok) {
+      const errText = await geminiRes.text();
       return NextResponse.json(
         {
-          paragraphs: [
-            "Đề nghị các đơn vị căn cứ chức năng, nhiệm vụ được giao tổ chức triển khai thực hiện nghiêm túc, đúng quy định.",
-            "Báo cáo kết quả thực hiện về cơ quan thường trực để tổng hợp, theo dõi theo quy định./.",
-          ],
-          notice:
-            "AI trả về nội dung rỗng (có thể do tệp PDF quá dài hoặc nhiều trang). Hãy thử cắt bớt trang PDF hoặc dán trực tiếp nội dung văn bản căn cứ.",
+          paragraphs: null,
+          notice: `Lỗi từ Gemini API (${geminiRes.status}): ${errText.slice(0, 180)}`,
         },
         { status: 200 }
       );
     }
 
-    return NextResponse.json({ paragraphs });
-  } catch (err: unknown) {
-    const errMsg =
-      err instanceof Error ? err.message : "Lỗi kết nối Gemini API";
-    console.error("AI draft error:", err);
+    const result = await geminiRes.json();
+    const rawOutput: string =
+      result?.candidates?.[0]?.content?.parts
+        ?.map((p: { text?: string }) => p.text || "")
+        .join("\n") || "";
+
+    const cleanedLines = rawOutput
+      .replace(/\*\*/g, "")
+      .replace(/^#+\s*/gm, "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    if (cleanedLines.length === 0) {
+      return NextResponse.json(
+        {
+          paragraphs: null,
+          notice: "AI không trích xuất được nội dung từ tài liệu. Hãy thử giảm số trang PDF hoặc kiểm tra lại file.",
+        },
+        { status: 200 }
+      );
+    }
+
+    return NextResponse.json({
+      paragraphs: cleanedLines,
+      notice:
+        pdfAttachments.length > 0
+          ? `Đã đọc trực tiếp ${pdfAttachments.length} tệp PDF và dựng nội dung ${docType}.`
+          : `Đã dựng nội dung ${docType} thành công.`,
+    });
+  } catch (error) {
     return NextResponse.json(
       {
-        error: errMsg,
-        paragraphs: [
-          "Đề nghị các đơn vị căn cứ chức năng, nhiệm vụ được giao tổ chức triển khai thực hiện nghiêm túc, đúng quy định.",
-          "Báo cáo kết quả thực hiện về cơ quan thường trực để tổng hợp, theo dõi theo quy định./.",
-        ],
-        notice: `AI tạm thời chưa phản hồi (${errMsg}). Đã nạp khung dự thảo dự phòng.`,
+        paragraphs: null,
+        notice: `Lỗi xử lý tại máy chủ: ${error instanceof Error ? error.message : "Không xác định"}`,
       },
       { status: 200 }
     );

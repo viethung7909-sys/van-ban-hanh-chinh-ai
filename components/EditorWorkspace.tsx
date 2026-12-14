@@ -291,7 +291,6 @@ export default function EditorWorkspace({
     (currentDocType.id === "cong-van-dang" ||
       currentDocType.name.toUpperCase() === "CÔNG VĂN");
 
-  // Thông tin cơ quan & thể thức
   const [agencyParent, setAgencyParent] = useState(currentSystem.headerLeftTop);
   const [agencyName, setAgencyName] = useState(currentSystem.headerLeftBottom);
   const [docNumber, setDocNumber] = useState(
@@ -311,24 +310,20 @@ export default function EditorWorkspace({
     `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
   );
 
-  // Mục 3: Tài liệu căn cứ / Đề cương
   const [referenceDocs, setReferenceDocs] = useState("");
   const [pdfAttachments, setPdfAttachments] = useState<PdfAttachment[]>([]);
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
   const [docAutoLoading, setDocAutoLoading] = useState(false);
   const [docAutoNotice, setDocAutoNotice] = useState<string | null>(null);
 
-  // Cột phải: 5 Tabs nghiệp vụ
   const [activeRightTab, setActiveRightTab] = useState<
     "ai" | "audit" | "legal" | "check" | "admin"
   >("ai");
 
-  // AI Panel
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
 
-  // Tab Rà soát & Sửa lỗi văn bản đã soạn thảo
   const [auditSourceText, setAuditSourceText] = useState("");
   const [auditPdfAttachments, setAuditPdfAttachments] = useState<PdfAttachment[]>([]);
   const [auditFileName, setAuditFileName] = useState<string | null>(null);
@@ -336,7 +331,6 @@ export default function EditorWorkspace({
   const [auditReport, setAuditReport] = useState<string | null>(null);
   const [auditFixedParagraphs, setAuditFixedParagraphs] = useState<string[] | null>(null);
 
-  // Khu vực Quản trị & Theo dõi tài khoản (Admin)
   const [userLogs, setUserLogs] = useState<UserLogRecord[]>([]);
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminPinInput, setAdminPinInput] = useState("");
@@ -420,8 +414,8 @@ export default function EditorWorkspace({
     setDocAutoLoading(true);
     setDocAutoNotice(
       nextPdfs.length > 0
-        ? `Đang đọc đề cương/tài liệu từ ${nextFileNames.join(", ")} và dựng ${targetDocType.name} đúng bố cục...`
-        : `Đang phân tích đề cương/căn cứ để dựng ${targetDocType.name} đúng cấu trúc...`
+        ? `Đang chuẩn hóa & dựng ${targetDocType.name} theo tài liệu ${nextFileNames.join(", ")}...`
+        : `Đang chuẩn hóa & dựng ${targetDocType.name} theo tài liệu căn cứ...`
     );
 
     try {
@@ -435,8 +429,8 @@ export default function EditorWorkspace({
           subject,
           prompt:
             aiPrompt.trim() ||
-            `Hãy dựng hoàn chỉnh ${targetDocType.name} đúng khung cấu trúc chuẩn của loại văn bản này và bám sát từng mục lớn, mục nhỏ trong đề cương/tài liệu căn cứ cung cấp.`,
-          currentContent: "",
+            `Hãy chuẩn hóa và dựng hoàn chỉnh ${targetDocType.name} bám sát toàn bộ nội dung, số liệu, căn cứ và yêu cầu trong tài liệu đã gửi lên, đúng thể thức ${currentSystem.name}.`,
+          currentContent: bodyText,
           referenceDocs: nextContext,
           pdfAttachments: nextPdfs,
         }),
@@ -448,7 +442,7 @@ export default function EditorWorkspace({
         recordUserActivity(userEmail, `Dựng ${targetDocType.name} từ căn cứ`);
         setDocAutoNotice(
           data.notice ||
-            `Đã dựng ${targetDocType.name} theo đúng cấu trúc đề cương và thể thức.`
+            `Đã chuẩn hóa và dựng ${targetDocType.name} theo tài liệu đã gửi lên.`
         );
       } else {
         setDocAutoNotice(
@@ -478,9 +472,23 @@ export default function EditorWorkspace({
     setBasesText(
       (structured ? structured.defaultBases : firstDoc.defaultBases || []).join(NL)
     );
-    setBodyText(
-      (structured ? structured.defaultBody : firstDoc.defaultBody || []).join(PARA_SEP)
-    );
+    if (referenceDocs.trim() || pdfAttachments.length > 0) {
+      generateFromSources(
+        {
+          id: firstDoc.id,
+          name: firstDoc.name,
+          code: firstDoc.code,
+          defaultSubject: firstDoc.defaultSubject,
+        },
+        referenceDocs,
+        pdfAttachments,
+        uploadedFileNames
+      );
+    } else {
+      setBodyText(
+        (structured ? structured.defaultBody : firstDoc.defaultBody || []).join(PARA_SEP)
+      );
+    }
     if (newSys === "dang") {
       setLocationDate("Đồng Tháp, ngày 19 tháng 11 năm 2026");
       setSignerAuth(`T/M BAN THƯỜNG VỤ${NL}PHÓ BÍ THƯ`);
@@ -702,7 +710,8 @@ export default function EditorWorkspace({
           docType: currentDocType.name,
           subject,
           currentContent: contentToInspect,
-          pdfAttachments: useCurrentCanvas ? [] : auditPdfAttachments,
+          referenceDocs,
+          pdfAttachments: useCurrentCanvas ? pdfAttachments : auditPdfAttachments,
         }),
       });
       const data = await res.json();
@@ -726,6 +735,12 @@ export default function EditorWorkspace({
     setAiLoading(true);
     setAiNotice(null);
     try {
+      const effectivePrompt =
+        action === "polish"
+          ? aiPrompt.trim() ||
+            `Hãy chuẩn hóa văn bản theo đúng tài liệu đã gửi lên và chuẩn thể thức ${currentSystem.name} (${currentSystem.regulation}), giữ đầy đủ số liệu, căn cứ và nội dung cốt lõi.`
+          : aiPrompt || subject;
+
       const res = await fetch("/api/ai/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -734,7 +749,7 @@ export default function EditorWorkspace({
           systemName: `${currentSystem.name} (${currentSystem.regulation})`,
           docType: currentDocType.name,
           subject,
-          prompt: aiPrompt || subject,
+          prompt: effectivePrompt,
           currentContent: bodyText,
           referenceDocs,
           pdfAttachments,
@@ -766,7 +781,6 @@ export default function EditorWorkspace({
     setBasesText((prev) => (prev.trim() ? `${prev.trim()}${NL}${newLine}` : newLine));
   };
 
-  // Kiểm tra thể thức tự động phân biệt Văn bản Đảng và Văn bản Hành chính
   const complianceChecks = useMemo(() => {
     const issues: Array<{ ok: boolean; text: string }> = [];
     issues.push({
@@ -805,7 +819,6 @@ export default function EditorWorkspace({
     return issues;
   }, [agencyName, docNumber, subject, recipients, signerAuth, isPartySystem]);
 
-  // Xuất file Word (.doc) chuẩn khổ A4 (21cm x 29.7cm), lề 2 - 2 - 3 - 2 cm, phân biệt chuẩn Văn bản Đảng & Hành chính
   const handleExportWord = () => {
     const basesHtml = basesText
       .split(NL)
@@ -840,7 +853,8 @@ export default function EditorWorkspace({
             </td>
             <td style="width: 56%; text-align: center;">
               <div style="font-size: 13pt; font-weight: bold;">ĐẢNG CỘNG SẢN VIỆT NAM</div>
-              <div style="font-size: 13pt; font-style: italic; margin-top: 6pt;">${locationDate}</div>
+              <div style="width: 110pt; border-bottom: 1px solid #000; margin: 3pt auto 4pt auto;"></div>
+              <div style="font-size: 13pt; font-style: italic; margin-top: 4pt;">${locationDate}</div>
             </td>
           </tr>
         </table>
@@ -941,7 +955,6 @@ export default function EditorWorkspace({
 
   return (
     <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-5">
-      {/* Thanh chọn 3 hệ thống thể thức */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm mb-5">
         <div className="flex flex-wrap items-center gap-2">
           {(Object.keys(SYSTEMS) as SystemId[]).map((sysKey) => {
@@ -984,9 +997,7 @@ export default function EditorWorkspace({
         </div>
       </div>
 
-      {/* Bố cục 3 cột */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Cột trái */}
         <div className="xl:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between mb-3">
@@ -1062,7 +1073,6 @@ export default function EditorWorkspace({
             </div>
           </div>
 
-          {/* Mục 2: Thông tin ban hành */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -1167,7 +1177,6 @@ export default function EditorWorkspace({
             </div>
           </div>
 
-          {/* Mục 3: Tài liệu căn cứ / Đề cương */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -1188,7 +1197,7 @@ export default function EditorWorkspace({
             </div>
 
             <p className="text-[11px] text-slate-500 leading-snug">
-              Tải tệp PDF (tối đa 4MB) hoặc dán đề cương/kế hoạch căn cứ để hệ thống dựng đúng khung{" "}
+              Tải tệp PDF (tối đa 4MB) hoặc dán đề cương/tài liệu căn cứ để hệ thống chuẩn hóa và dựng đúng khung{" "}
               <strong>{currentDocType.name}</strong>.
             </p>
 
@@ -1228,7 +1237,7 @@ export default function EditorWorkspace({
                 className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 transition disabled:opacity-60"
               >
                 {docAutoLoading
-                  ? "Đang dựng theo đề cương..."
+                  ? "Đang chuẩn hóa & dựng..."
                   : `Dựng ${currentDocType.name} từ căn cứ`}
               </button>
 
@@ -1257,14 +1266,12 @@ export default function EditorWorkspace({
           </div>
         </div>
 
-        {/* Cột giữa: Trang A4 chuẩn thể thức (Phân biệt chuẩn Văn bản Đảng & Hành chính) */}
         <div className="xl:col-span-6 flex flex-col items-center overflow-x-auto pb-8">
           <div className="text-[11px] text-slate-500 mb-2">
             Khổ giấy chuẩn A4 (210 × 297 mm) • Lề chuẩn: Trên 2cm – Dưới 2cm – Trái 3cm – Phải 2cm
           </div>
           <div id="printable-a4" className="a4-sheet border border-slate-200">
             {isPartySystem ? (
-              /* Quốc hiệu & tiêu đề chuẩn Văn bản Đảng (Hướng dẫn 36-HD/VPTW) */
               <div className="grid grid-cols-12 gap-2 text-center mb-5">
                 <div className="col-span-5">
                   {agencyParent.trim() && (
@@ -1288,11 +1295,11 @@ export default function EditorWorkspace({
                   <div className="text-[13pt] font-bold uppercase leading-snug">
                     ĐẢNG CỘNG SẢN VIỆT NAM
                   </div>
-                  <div className="text-[13pt] italic mt-2">{locationDate}</div>
+                  <div className="w-36 border-b border-black mx-auto my-1" />
+                  <div className="text-[13pt] italic mt-1">{locationDate}</div>
                 </div>
               </div>
             ) : (
-              /* Quốc hiệu & tiêu đề chuẩn Văn bản Hành chính (Nghị định 30/2020/NĐ-CP) */
               <div className="grid grid-cols-12 gap-2 text-center mb-5">
                 <div className="col-span-5">
                   <div className="text-[12pt] uppercase leading-snug">{agencyParent}</div>
@@ -1324,7 +1331,6 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            {/* Tên loại & trích yếu (Công văn Đảng đã hiển thị trích yếu ở cột trái) */}
             {!isPartyOfficialLetter && (
               <div className="text-center my-4">
                 {currentDocType.id.startsWith("cong-van") ? (
@@ -1385,7 +1391,6 @@ export default function EditorWorkspace({
           </div>
         </div>
 
-        {/* Cột phải: 5 Tabs nghiệp vụ */}
         <div className="xl:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="grid grid-cols-5 border-b border-slate-200 bg-slate-50 text-[11px] font-bold">
@@ -1449,7 +1454,7 @@ export default function EditorWorkspace({
             {activeRightTab === "ai" && (
               <div className="p-4 space-y-3.5">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Tự động áp dụng khung chuẩn của <strong>{currentDocType.name}</strong> ({currentSystem.name}) kết hợp tài liệu ở Mục 3.
+                  Tự động áp dụng khung chuẩn của <strong>{currentDocType.name}</strong> ({currentSystem.name}) và chuẩn hóa theo tài liệu ở Mục 3.
                 </p>
 
                 <textarea

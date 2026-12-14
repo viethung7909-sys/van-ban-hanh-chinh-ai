@@ -60,13 +60,11 @@ const PARA_SEP = NL + NL;
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
 const STORAGE_LOG_KEY = "vbhc_user_activity_logs_v1";
 
-// Cấu hình danh sách email Admin từ Vercel Env (NEXT_PUBLIC_ADMIN_EMAILS="admin@gmail.com,quanly@dongthap.gov.vn")
 const ENV_ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS || "")
   .split(",")
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);
 
-// Khung đề cương mẫu chuẩn theo từng loại văn bản hành chính phổ biến
 const STRUCTURED_TEMPLATES_BY_ID: Record<
   string,
   { defaultBases: string[]; defaultBody: string[] }
@@ -242,6 +240,13 @@ const EXTRA_HANH_CHINH_TYPES: ExtraDocType[] = [
   },
 ];
 
+function formatDocNumberBySystem(sysId: SystemId, code: string): string {
+  if (sysId === "dang") {
+    return `798-${code}/TU`;
+  }
+  return `125/${code}-VP`;
+}
+
 export default function EditorWorkspace({
   legalUpdates,
   userEmail,
@@ -249,6 +254,7 @@ export default function EditorWorkspace({
 }: EditorWorkspaceProps) {
   const [systemId, setSystemId] = useState<SystemId>("hanh-chinh");
   const currentSystem = SYSTEMS[systemId];
+  const isPartySystem = systemId === "dang";
 
   const [customTypes, setCustomTypes] = useState<ExtraDocType[]>([]);
   const [showCustomModal, setShowCustomModal] = useState(false);
@@ -280,10 +286,17 @@ export default function EditorWorkspace({
     );
   }, [availableDocTypes, docTypeId]);
 
+  const isPartyOfficialLetter =
+    isPartySystem &&
+    (currentDocType.id === "cong-van-dang" ||
+      currentDocType.name.toUpperCase() === "CÔNG VĂN");
+
   // Thông tin cơ quan & thể thức
   const [agencyParent, setAgencyParent] = useState(currentSystem.headerLeftTop);
   const [agencyName, setAgencyName] = useState(currentSystem.headerLeftBottom);
-  const [docNumber, setDocNumber] = useState(`125/${currentDocType.code}-VP`);
+  const [docNumber, setDocNumber] = useState(
+    formatDocNumberBySystem("hanh-chinh", currentDocType.code)
+  );
   const [locationDate, setLocationDate] = useState("Hà Nội, ngày 08 tháng 12 năm 2026");
   const [subject, setSubject] = useState(currentDocType.defaultSubject);
   const [basesText, setBasesText] = useState(
@@ -305,7 +318,7 @@ export default function EditorWorkspace({
   const [docAutoLoading, setDocAutoLoading] = useState(false);
   const [docAutoNotice, setDocAutoNotice] = useState<string | null>(null);
 
-  // Cột phải: Tabs chức năng (Trợ lý AI | Rà soát & Sửa lỗi | Văn bản mới | Thể thức | Quản trị)
+  // Cột phải: 5 Tabs nghiệp vụ
   const [activeRightTab, setActiveRightTab] = useState<
     "ai" | "audit" | "legal" | "check" | "admin"
   >("ai");
@@ -368,7 +381,7 @@ export default function EditorWorkspace({
       window.localStorage.setItem(STORAGE_LOG_KEY, JSON.stringify(list));
       setUserLogs(list);
     } catch {
-      // Bỏ qua lỗi bộ nhớ trình duyệt
+      // ignore
     }
   };
 
@@ -458,9 +471,9 @@ export default function EditorWorkspace({
     const firstDoc = sysCfg.docTypes[0];
     const structured = STRUCTURED_TEMPLATES_BY_ID[firstDoc.id];
     setDocTypeId(firstDoc.id);
-    setAgencyParent(sysCfg.headerLeftTop);
+    setAgencyParent(newSys === "dang" ? "" : sysCfg.headerLeftTop);
     setAgencyName(sysCfg.headerLeftBottom);
-    setDocNumber(`125/${firstDoc.code}-VP`);
+    setDocNumber(formatDocNumberBySystem(newSys, firstDoc.code));
     setSubject(firstDoc.defaultSubject);
     setBasesText(
       (structured ? structured.defaultBases : firstDoc.defaultBases || []).join(NL)
@@ -468,14 +481,22 @@ export default function EditorWorkspace({
     setBodyText(
       (structured ? structured.defaultBody : firstDoc.defaultBody || []).join(PARA_SEP)
     );
-    setSignerAuth(newSys === "dang" ? `T/M BAN THƯỜNG VỤ${NL}BÍ THƯ` : "GIÁM ĐỐC");
+    if (newSys === "dang") {
+      setLocationDate("Đồng Tháp, ngày 19 tháng 11 năm 2026");
+      setSignerAuth(`T/M BAN THƯỜNG VỤ${NL}PHÓ BÍ THƯ`);
+      setRecipients(`- Như trên;${NL}- Lưu Văn phòng Tỉnh ủy + (PTH).`);
+    } else {
+      setLocationDate("Hà Nội, ngày 08 tháng 12 năm 2026");
+      setSignerAuth(`KT. GIÁM ĐỐC${NL}PHÓ GIÁM ĐỐC`);
+      setRecipients(`- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`);
+    }
   };
 
   const handleSelectDocType = (newDocId: string) => {
     setDocTypeId(newDocId);
     const found = availableDocTypes.find((d) => d.id === newDocId);
     if (found) {
-      setDocNumber(`125/${found.code}-VP`);
+      setDocNumber(formatDocNumberBySystem(systemId, found.code));
       setSubject(found.defaultSubject);
       setBasesText((found.defaultBases || []).join(NL));
       if (referenceDocs.trim() || pdfAttachments.length > 0) {
@@ -514,7 +535,7 @@ export default function EditorWorkspace({
     };
     setCustomTypes((prev) => [...prev, created]);
     setDocTypeId(newId);
-    setDocNumber(`125/${cleanCode}-VP`);
+    setDocNumber(formatDocNumberBySystem(systemId, cleanCode));
     setSubject(created.defaultSubject);
     setBasesText((created.defaultBases || []).join(NL));
     if (referenceDocs.trim() || pdfAttachments.length > 0) {
@@ -614,7 +635,6 @@ export default function EditorWorkspace({
     }
   };
 
-  // Tải văn bản đã soạn thảo lên để kiểm tra & sửa lỗi bố cục - thể thức - văn phong
   const handleUploadAuditFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -650,7 +670,9 @@ export default function EditorWorkspace({
           .trim();
         setAuditSourceText(cleaned);
       } catch {
-        setAuditReport("Không đọc được định dạng tệp này. Hãy lưu sang .txt/.pdf hoặc dán trực tiếp văn bản.");
+        setAuditReport(
+          "Không đọc được định dạng tệp này. Hãy lưu sang .txt/.pdf hoặc dán trực tiếp văn bản."
+        );
       }
     }
     e.target.value = "";
@@ -744,33 +766,46 @@ export default function EditorWorkspace({
     setBasesText((prev) => (prev.trim() ? `${prev.trim()}${NL}${newLine}` : newLine));
   };
 
-  // Kiểm tra thể thức tự động
+  // Kiểm tra thể thức tự động phân biệt Văn bản Đảng và Văn bản Hành chính
   const complianceChecks = useMemo(() => {
     const issues: Array<{ ok: boolean; text: string }> = [];
     issues.push({
       ok: Boolean(agencyName.trim()),
-      text: "Tên cơ quan/tổ chức ban hành đã được khai báo đầy đủ.",
+      text: "Tên cơ quan/cấp ủy ban hành đã được khai báo đầy đủ.",
     });
-    issues.push({
-      ok: Boolean(docNumber.trim() && docNumber.includes("/")),
-      text: `Số và ký hiệu văn bản (${docNumber || "trống"}) đúng định dạng có dấu gạch chéo (/).`,
-    });
+
+    if (isPartySystem) {
+      issues.push({
+        ok: Boolean(docNumber.trim() && docNumber.includes("-") && docNumber.includes("/")),
+        text: `Số và ký hiệu văn bản Đảng (${docNumber || "trống"}) đúng cấu trúc Số X-Ký hiệu/Cơ quan (không dấu hai chấm).`,
+      });
+      issues.push({
+        ok: !recipients.includes("Lưu:"),
+        text: "Mục Nơi nhận văn bản Đảng ghi 'Lưu ...' không dùng dấu hai chấm (:).",
+      });
+      issues.push({
+        ok: !signerAuth.includes("TM."),
+        text: "Thẩm quyền ký văn bản Đảng dùng 'T/M' (dấu gạch chéo) thay vì 'TM.'.",
+      });
+    } else {
+      issues.push({
+        ok: Boolean(docNumber.trim() && docNumber.includes("/")),
+        text: `Số và ký hiệu văn bản (${docNumber || "trống"}) đúng định dạng có dấu gạch chéo (/).`,
+      });
+      issues.push({
+        ok: recipients.includes("Lưu:"),
+        text: "Mục Nơi nhận có thành phần lưu văn thư/đơn vị soạn thảo (Lưu: VT...).",
+      });
+    }
+
     issues.push({
       ok: Boolean(subject.trim().length >= 10),
       text: "Trích yếu nội dung văn bản rõ ràng, đầy đủ ý.",
     });
-    issues.push({
-      ok: bodyText.trim().endsWith("./."),
-      text: "Đoạn kết thúc văn bản có ký hiệu kết thúc chuẩn (./.).",
-    });
-    issues.push({
-      ok: recipients.includes("Lưu:"),
-      text: "Mục Nơi nhận có thành phần lưu văn thư/đơn vị soạn thảo (Lưu: VT...).",
-    });
     return issues;
-  }, [agencyName, docNumber, subject, bodyText, recipients]);
+  }, [agencyName, docNumber, subject, recipients, signerAuth, isPartySystem]);
 
-  // Xuất file Word (.doc) chuẩn khổ A4 (21cm x 29.7cm) và lề 2 - 2 - 3 - 2 cm
+  // Xuất file Word (.doc) chuẩn khổ A4 (21cm x 29.7cm), lề 2 - 2 - 3 - 2 cm, phân biệt chuẩn Văn bản Đảng & Hành chính
   const handleExportWord = () => {
     const basesHtml = basesText
       .split(NL)
@@ -783,6 +818,66 @@ export default function EditorWorkspace({
       .filter((l) => l.trim())
       .map((l) => `<p style="margin: 6pt 0; text-align: justify; text-indent: 1cm;">${l}</p>`)
       .join("");
+
+    const headerTableHtml = isPartySystem
+      ? `
+        <table>
+          <tr>
+            <td style="width: 44%; text-align: center;">
+              ${
+                agencyParent.trim()
+                  ? `<div style="font-size: 12pt; text-transform: uppercase;">${agencyParent.toUpperCase()}</div>`
+                  : ""
+              }
+              <div style="font-size: 13pt; font-weight: bold;">${agencyName.toUpperCase()}</div>
+              <div style="font-size: 13pt; font-weight: bold; margin-top: 2pt;">*</div>
+              <div style="font-size: 13pt; margin-top: 2pt;">Số ${docNumber.replace(/^Số\s*:?\s*/i, "")}</div>
+              ${
+                isPartyOfficialLetter
+                  ? `<div style="font-size: 12pt; font-style: italic; margin-top: 4pt; text-align: center;">${subject}</div>`
+                  : ""
+              }
+            </td>
+            <td style="width: 56%; text-align: center;">
+              <div style="font-size: 13pt; font-weight: bold;">ĐẢNG CỘNG SẢN VIỆT NAM</div>
+              <div style="font-size: 13pt; font-style: italic; margin-top: 6pt;">${locationDate}</div>
+            </td>
+          </tr>
+        </table>
+      `
+      : `
+        <table>
+          <tr>
+            <td style="width: 42%; text-align: center;">
+              <div style="font-size: 12pt;">${agencyParent.toUpperCase()}</div>
+              <div style="font-size: 13pt; font-weight: bold;">${agencyName.toUpperCase()}</div>
+              <div style="font-size: 12pt;">________</div>
+              <div style="font-size: 13pt; margin-top: 6pt;">Số: ${docNumber.replace(/^Số\s*:?\s*/i, "")}</div>
+            </td>
+            <td style="width: 58%; text-align: center;">
+              <div style="font-size: 12pt; font-weight: bold;">${currentSystem.headerRightTop}</div>
+              ${
+                currentSystem.headerRightBottom
+                  ? `<div style="font-size: 13pt; font-weight: bold;">${currentSystem.headerRightBottom}</div>
+                     <div style="font-size: 12pt;">_______________</div>`
+                  : `<div style="font-size: 12pt;">* * *</div>`
+              }
+              <div style="font-size: 13pt; font-style: italic; margin-top: 6pt;">${locationDate}</div>
+            </td>
+          </tr>
+        </table>
+      `;
+
+    const titleSectionHtml = isPartyOfficialLetter
+      ? ""
+      : currentDocType.id.startsWith("cong-van")
+      ? `<div style="text-align: center; margin-top: 14pt; margin-bottom: 10pt;">
+           <div style="font-size: 13pt; font-weight: bold;">${subject}</div>
+         </div>`
+      : `<div style="text-align: center; margin-top: 16pt; margin-bottom: 12pt;">
+           <div style="font-size: 14pt; font-weight: bold;">${currentDocType.name}</div>
+           <div style="font-size: 14pt; font-weight: bold; margin-top: 4pt;">${subject}</div>
+         </div>`;
 
     const htmlContent = `
       <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
@@ -811,38 +906,8 @@ export default function EditorWorkspace({
       </head>
       <body>
         <div class="WordSection1">
-          <table>
-            <tr>
-              <td style="width: 42%; text-align: center;">
-                <div style="font-size: 12pt;">${agencyParent.toUpperCase()}</div>
-                <div style="font-size: 13pt; font-weight: bold;">${agencyName.toUpperCase()}</div>
-                <div style="font-size: 12pt;">________</div>
-                <div style="font-size: 13pt; margin-top: 6pt;">Số: ${docNumber}</div>
-              </td>
-              <td style="width: 58%; text-align: center;">
-                <div style="font-size: 12pt; font-weight: bold;">${currentSystem.headerRightTop}</div>
-                ${
-                  currentSystem.headerRightBottom
-                    ? `<div style="font-size: 13pt; font-weight: bold;">${currentSystem.headerRightBottom}</div>
-                       <div style="font-size: 12pt;">_______________</div>`
-                    : `<div style="font-size: 12pt;">* * *</div>`
-                }
-                <div style="font-size: 13pt; font-style: italic; margin-top: 6pt;">${locationDate}</div>
-              </td>
-            </tr>
-          </table>
-
-          <div style="text-align: center; margin-top: 16pt; margin-bottom: 12pt;">
-            ${
-              currentDocType.id === "cong-van" ||
-              currentDocType.id === "cong-van-dang" ||
-              currentDocType.id === "cong-van-qd"
-                ? `<div style="font-size: 13pt; font-weight: bold;">${subject}</div>`
-                : `<div style="font-size: 14pt; font-weight: bold;">${currentDocType.name}</div>
-                   <div style="font-size: 14pt; font-weight: bold; margin-top: 4pt;">${subject}</div>`
-            }
-          </div>
-
+          ${headerTableHtml}
+          ${titleSectionHtml}
           ${basesHtml}
           <div style="margin-top: 8pt;">${bodyHtml}</div>
 
@@ -1014,20 +1079,24 @@ export default function EditorWorkspace({
               )}
             </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Cơ quan chủ quản
-              </label>
-              <input
-                value={agencyParent}
-                onChange={(e) => setAgencyParent(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              />
-            </div>
+            {!isPartySystem && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Cơ quan chủ quản
+                </label>
+                <input
+                  value={agencyParent}
+                  onChange={(e) => setAgencyParent(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Tên cơ quan / tổ chức ban hành
+                {isPartySystem
+                  ? "Tên cấp ủy / cơ quan Đảng ban hành"
+                  : "Tên cơ quan / tổ chức ban hành"}
               </label>
               <input
                 value={agencyName}
@@ -1039,7 +1108,7 @@ export default function EditorWorkspace({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Số & Ký hiệu
+                  {isPartySystem ? "Số & Ký hiệu (VD: 798-CV/TU)" : "Số & Ký hiệu"}
                 </label>
                 <input
                   value={docNumber}
@@ -1061,7 +1130,9 @@ export default function EditorWorkspace({
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Trích yếu nội dung
+                {isPartyOfficialLetter
+                  ? "Trích yếu công văn (chữ thường dưới Số)"
+                  : "Trích yếu nội dung"}
               </label>
               <textarea
                 rows={2}
@@ -1117,7 +1188,8 @@ export default function EditorWorkspace({
             </div>
 
             <p className="text-[11px] text-slate-500 leading-snug">
-              Tải tệp PDF (tối đa 4MB) hoặc dán đề cương/kế hoạch căn cứ để hệ thống dựng đúng khung <strong>{currentDocType.name}</strong>.
+              Tải tệp PDF (tối đa 4MB) hoặc dán đề cương/kế hoạch căn cứ để hệ thống dựng đúng khung{" "}
+              <strong>{currentDocType.name}</strong>.
             </p>
 
             {uploadedFileNames.length > 0 && (
@@ -1185,49 +1257,91 @@ export default function EditorWorkspace({
           </div>
         </div>
 
-        {/* Cột giữa: Trang A4 chuẩn thể thức (Lề 2 - 2 - 3 - 2 cm) */}
+        {/* Cột giữa: Trang A4 chuẩn thể thức (Phân biệt chuẩn Văn bản Đảng & Hành chính) */}
         <div className="xl:col-span-6 flex flex-col items-center overflow-x-auto pb-8">
           <div className="text-[11px] text-slate-500 mb-2">
             Khổ giấy chuẩn A4 (210 × 297 mm) • Lề chuẩn: Trên 2cm – Dưới 2cm – Trái 3cm – Phải 2cm
           </div>
           <div id="printable-a4" className="a4-sheet border border-slate-200">
-            <div className="grid grid-cols-12 gap-2 text-center mb-5">
-              <div className="col-span-5">
-                <div className="text-[12pt] uppercase leading-snug">{agencyParent}</div>
-                <div className="text-[13pt] font-bold uppercase leading-snug">{agencyName}</div>
-                <div className="w-24 border-b border-black mx-auto my-1" />
-                <div className="text-[13pt] mt-1">Số: {docNumber}</div>
-              </div>
-
-              <div className="col-span-7">
-                <div className="text-[12pt] font-bold uppercase leading-snug">
-                  {currentSystem.headerRightTop}
-                </div>
-                {currentSystem.headerRightBottom ? (
-                  <>
-                    <div className="text-[13pt] font-bold leading-snug">
-                      {currentSystem.headerRightBottom}
+            {isPartySystem ? (
+              /* Quốc hiệu & tiêu đề chuẩn Văn bản Đảng (Hướng dẫn 36-HD/VPTW) */
+              <div className="grid grid-cols-12 gap-2 text-center mb-5">
+                <div className="col-span-5">
+                  {agencyParent.trim() && (
+                    <div className="text-[12pt] uppercase leading-snug">{agencyParent}</div>
+                  )}
+                  <div className="text-[13pt] font-bold uppercase leading-snug">
+                    {agencyName}
+                  </div>
+                  <div className="text-[13pt] font-bold leading-none mt-1">*</div>
+                  <div className="text-[13pt] mt-1">
+                    Số {docNumber.replace(/^Số\s*:?\s*/i, "")}
+                  </div>
+                  {isPartyOfficialLetter && (
+                    <div className="text-[12pt] italic leading-snug mt-1 px-1">
+                      {subject}
                     </div>
-                    <div className="w-40 border-b border-black mx-auto my-1" />
-                  </>
-                ) : (
-                  <div className="text-[12pt] tracking-widest my-1">* * *</div>
-                )}
-                <div className="text-[13pt] italic mt-1">{locationDate}</div>
-              </div>
-            </div>
+                  )}
+                </div>
 
-            <div className="text-center my-4">
-              {currentDocType.id.startsWith("cong-van") ? (
-                <div className="text-[13pt] font-bold">{subject}</div>
-              ) : (
-                <>
-                  <div className="text-[14pt] font-bold uppercase">{currentDocType.name}</div>
-                  <div className="text-[14pt] font-bold mt-1">{subject}</div>
-                  <div className="w-32 border-b border-black mx-auto mt-2" />
-                </>
-              )}
-            </div>
+                <div className="col-span-7">
+                  <div className="text-[13pt] font-bold uppercase leading-snug">
+                    ĐẢNG CỘNG SẢN VIỆT NAM
+                  </div>
+                  <div className="text-[13pt] italic mt-2">{locationDate}</div>
+                </div>
+              </div>
+            ) : (
+              /* Quốc hiệu & tiêu đề chuẩn Văn bản Hành chính (Nghị định 30/2020/NĐ-CP) */
+              <div className="grid grid-cols-12 gap-2 text-center mb-5">
+                <div className="col-span-5">
+                  <div className="text-[12pt] uppercase leading-snug">{agencyParent}</div>
+                  <div className="text-[13pt] font-bold uppercase leading-snug">
+                    {agencyName}
+                  </div>
+                  <div className="w-24 border-b border-black mx-auto my-1" />
+                  <div className="text-[13pt] mt-1">
+                    Số: {docNumber.replace(/^Số\s*:?\s*/i, "")}
+                  </div>
+                </div>
+
+                <div className="col-span-7">
+                  <div className="text-[12pt] font-bold uppercase leading-snug">
+                    {currentSystem.headerRightTop}
+                  </div>
+                  {currentSystem.headerRightBottom ? (
+                    <>
+                      <div className="text-[13pt] font-bold leading-snug">
+                        {currentSystem.headerRightBottom}
+                      </div>
+                      <div className="w-40 border-b border-black mx-auto my-1" />
+                    </>
+                  ) : (
+                    <div className="text-[12pt] tracking-widest my-1">* * *</div>
+                  )}
+                  <div className="text-[13pt] italic mt-1">{locationDate}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Tên loại & trích yếu (Công văn Đảng đã hiển thị trích yếu ở cột trái) */}
+            {!isPartyOfficialLetter && (
+              <div className="text-center my-4">
+                {currentDocType.id.startsWith("cong-van") ? (
+                  <div className="text-[13pt] font-bold">{subject}</div>
+                ) : (
+                  <>
+                    <div className="text-[14pt] font-bold uppercase">
+                      {currentDocType.name}
+                    </div>
+                    <div className="text-[14pt] font-bold mt-1">{subject}</div>
+                    {!isPartySystem && (
+                      <div className="w-32 border-b border-black mx-auto mt-2" />
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {basesText.trim() && (
               <div className="mb-3">
@@ -1271,7 +1385,7 @@ export default function EditorWorkspace({
           </div>
         </div>
 
-        {/* Cột phải: 5 Tabs nghiệp vụ (AI | Sửa lỗi văn bản | Văn bản mới | Thể thức | Admin) */}
+        {/* Cột phải: 5 Tabs nghiệp vụ */}
         <div className="xl:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="grid grid-cols-5 border-b border-slate-200 bg-slate-50 text-[11px] font-bold">
@@ -1332,18 +1446,17 @@ export default function EditorWorkspace({
               </button>
             </div>
 
-            {/* Tab 1: Trợ lý AI biên tập theo đề cương */}
             {activeRightTab === "ai" && (
               <div className="p-4 space-y-3.5">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Tự động áp dụng khung chuẩn của <strong>{currentDocType.name}</strong> (căn cứ, triển khai, kết quả, khó khăn, phương hướng, kiến nghị...) kết hợp tài liệu ở Mục 3.
+                  Tự động áp dụng khung chuẩn của <strong>{currentDocType.name}</strong> ({currentSystem.name}) kết hợp tài liệu ở Mục 3.
                 </p>
 
                 <textarea
                   rows={4}
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Nhập yêu cầu cụ thể (VD: Bổ sung số liệu hồ sơ trực tuyến 95%, nêu khó khăn về hạ tầng và kiến nghị hỗ trợ kinh phí)..."
+                  placeholder="Nhập yêu cầu cụ thể (VD: Đôn đốc tiến độ giải ngân vốn đầu tư công và kinh phí chuyển đổi số theo nguyên tắc 6 rõ)..."
                   className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
                 />
 
@@ -1384,7 +1497,6 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            {/* Tab 2: Tải văn bản đã soạn lên để rà soát & tự sửa lỗi */}
             {activeRightTab === "audit" && (
               <div className="p-4 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1404,7 +1516,8 @@ export default function EditorWorkspace({
                 </div>
 
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Tải tệp văn bản đã soạn thảo lên (hoặc dán vào ô dưới) để hệ thống tự phát hiện lỗi <strong>bố cục, thể thức, văn phong</strong> và chỉnh sửa lại hoàn chỉnh.
+                  Tải tệp văn bản đã soạn thảo lên (hoặc dán vào ô dưới) để hệ thống tự phát hiện lỗi{" "}
+                  <strong>bố cục, thể thức, văn phong</strong> và chỉnh sửa lại hoàn chỉnh.
                 </p>
 
                 {auditFileName && (
@@ -1464,7 +1577,6 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            {/* Tab 3: Văn bản mới cập nhật */}
             {activeRightTab === "legal" && (
               <div className="p-4 space-y-3 max-h-[540px] overflow-y-auto">
                 <div className="text-[11px] text-slate-500">
@@ -1494,7 +1606,6 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            {/* Tab 4: Kiểm tra thể thức tự động */}
             {activeRightTab === "check" && (
               <div className="p-4 space-y-2.5">
                 <div className="text-xs font-bold text-slate-800 mb-1">
@@ -1520,7 +1631,6 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            {/* Tab 5: Khu vực Quản trị & Theo dõi tài khoản (Admin) */}
             {activeRightTab === "admin" && (
               <div className="p-4 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1533,13 +1643,14 @@ export default function EditorWorkspace({
                 {!isAdminUser ? (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
                     <p className="text-[11px] text-slate-600 leading-relaxed">
-                      Khu vực dành riêng cho Quản trị viên trang web để theo dõi tài khoản đăng nhập và lượt soạn thảo văn bản.
+                      Khu vực dành riêng cho Quản trị viên trang web (đăng nhập bằng email cấu hình trong{" "}
+                      <code>NEXT_PUBLIC_ADMIN_EMAILS</code> hoặc nhập mã PIN quản trị riêng).
                     </p>
                     <input
                       type="password"
                       value={adminPinInput}
                       onChange={(e) => setAdminPinInput(e.target.value)}
-                      placeholder="Nhập mã PIN quản trị (mặc định: 572026)"
+                      placeholder="Nhập mã PIN quản trị"
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                     />
                     <button

@@ -3,11 +3,17 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const GEMINI_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
-  "gemini-1.5-flash",
-];
+// Danh sách model hiện hành (ưu tiên đọc từ biến môi trường GEMINI_MODEL nếu có)
+const GEMINI_MODELS = Array.from(
+  new Set(
+    [
+      process.env.GEMINI_MODEL?.trim(),
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen",
+    ].filter((m): m is string => Boolean(m))
+  )
+);
 
 function buildPromptForMode(
   mode: string,
@@ -22,13 +28,11 @@ function buildPromptForMode(
       "",
       "Yêu cầu bắt buộc:",
       "1. Dòng đầu tiên (1 dòng duy nhất): Trích yếu ngắn gọn, súc tích đúng chủ đề của tài liệu và loại văn bản cần soạn (không kèm chữ 'Trích yếu:').",
-      "2. Tiếp theo là các dòng 'Căn cứ ...;' được trích xuất chính xác từ số, ký hiệu, ngày tháng năm và cơ quan ban hành của tài liệu gửi lên (nếu có nhiều văn bản được viện dẫn trong tài liệu thì liệt kê đầy đủ theo thứ tự hiệu lực).",
+      "2. Tiếp theo là các dòng 'Căn cứ ...;' được trích xuất chính xác từ số, ký hiệu, ngày tháng năm và cơ quan ban hành của tài liệu gửi lên.",
       `3. Phần nội dung chính của ${docTypeName}:`,
       "   - Chia thành các mục La Mã (I, II, III...) và tiểu mục (1, 2, 3...) phản ánh ĐẦY ĐỦ toàn bộ các nhóm nhiệm vụ, lĩnh vực, chỉ tiêu, đối tượng, thời hạn có trong tài liệu tải lên.",
-      "   - Với mỗi chỉ tiêu hoặc nhiệm vụ được giao trong tài liệu: giữ nguyên tên chỉ tiêu/nhiệm vụ và định mức được giao (nếu có), đồng thời chèn sẵn ký hiệu [...] ở những chỗ cần người dùng điền số liệu thực hiện, tỷ lệ đạt được, kinh phí giải ngân, mô hình nổi bật, nguyên nhân tồn tại và lộ trình khắc phục.",
-      "   - Nếu văn bản đích là KẾ HOẠCH: trình bày đủ Mục đích - Yêu cầu, Nội dung thực hiện theo từng nhóm việc trong tài liệu (kèm mốc thời gian [...]), Tổ chức thực hiện.",
-      "   - Nếu văn bản đích là CÔNG VĂN / TỜ TRÌNH / THÔNG BÁO: trình bày rõ lý do/căn cứ, từng nội dung đề nghị/triển khai/thông báo bám sát tài liệu và phần đề nghị phối hợp/tổ chức thực hiện.",
-      "4. Tuyệt đối KHÔNG chèn Quốc hiệu, Tiêu ngữ, tên Đảng, tên cơ quan ban hành, Số/Ký hiệu, ngày tháng góc trên, Nơi nhận hay chữ ký (hệ thống đã tự bố cục trên trang A4).",
+      "   - Chèn sẵn ký hiệu [...] ở những chỗ cần người dùng điền số liệu thực hiện, kết quả, kinh phí, mô hình nổi bật, nguyên nhân tồn tại và lộ trình khắc phục.",
+      "4. Tuyệt đối KHÔNG chèn Quốc hiệu, Tiêu ngữ, tên Đảng, tên cơ quan ban hành, Số/Ký hiệu, ngày tháng góc trên, Nơi nhận hay chữ ký.",
       "5. Kết thúc đoạn cuối cùng bằng dấu ./.",
       "",
       "Nội dung tài liệu căn cứ cần phân tích:",
@@ -51,7 +55,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hệ thống sẽ dùng bộ phân tích cấu trúc tài liệu tại máy.",
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hệ thống sẽ tự dựng dự thảo từ nội dung tài liệu tại máy.",
           quotaExceeded: true,
         },
         { status: 500 }
@@ -146,7 +150,11 @@ export async function POST(req: NextRequest) {
             | undefined
         )?.message || resText.slice(0, 200);
 
-      lastError = apiErrMsg;
+      // Chỉ lưu lỗi thật nếu không phải lỗi "not found for API version v1beta"
+      if (!/not found for API version/i.test(apiErrMsg)) {
+        lastError = apiErrMsg;
+      }
+
       if (geminiRes.status === 429 || /quota|limit:\s*0/i.test(apiErrMsg)) {
         quotaFlag = true;
       }

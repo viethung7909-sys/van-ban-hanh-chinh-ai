@@ -147,6 +147,33 @@ async function runOcrOnImageSource(
   return cleanExtractedLines(data.text || "");
 }
 
+async function configurePdfWorker(pdfjsLib: {
+  GlobalWorkerOptions?: { workerSrc?: string };
+}): Promise<void> {
+  if (!pdfjsLib.GlobalWorkerOptions) return;
+  if (pdfjsLib.GlobalWorkerOptions.workerSrc) return;
+  try {
+    const workerModule = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
+    const workerCode =
+      typeof workerModule === "string"
+        ? workerModule
+        : (workerModule as { default?: string }).default;
+    if (
+      typeof workerCode === "string" &&
+      typeof Blob !== "undefined" &&
+      typeof URL !== "undefined"
+    ) {
+      const blob = new Blob([workerCode], { type: "application/javascript" });
+      pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+      return;
+    }
+  } catch {
+    // Fallback sang CDN nếu import worker cục bộ không trả về mã nguồn
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
+}
+
 async function extractTextFromPdfFile(
   file: File,
   buffer: ArrayBuffer,
@@ -155,9 +182,7 @@ async function extractTextFromPdfFile(
   onProgress?.(`Đang đọc nội dung PDF "${file.name}"...`);
   try {
     const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    if (pdfjsLib.GlobalWorkerOptions) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = "";
-    }
+    await configurePdfWorker(pdfjsLib);
 
     const loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(buffer),
@@ -507,7 +532,7 @@ export default function EditorWorkspace({
 
     if (contentLines.length === 0) {
       setDocAutoNotice(
-        `Chưa có nội dung văn bản căn cứ để phân tích. Hãy dán nội dung công văn/chỉ đạo vào ô "3. Đề cương & Căn cứ" hoặc tải tệp/ảnh chụp rõ chữ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
+        `Chưa có nội dung văn bản căn cứ để phân tích. Hãy dán nội dung văn bản vào ô "3. Đề cương & Căn cứ" hoặc tải tệp/ảnh chụp rõ chữ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
       );
       return;
     }
@@ -1293,7 +1318,7 @@ export default function EditorWorkspace({
               rows={5}
               value={referenceDocs}
               onChange={(e) => setReferenceDocs(e.target.value)}
-              placeholder="Dán nội dung văn bản căn cứ / yêu cầu báo cáo hoặc tải tệp .docx, .txt, ảnh chụp rõ chữ..."
+              placeholder="Dán nội dung văn bản căn cứ / yêu cầu báo cáo hoặc tải tệp .docx, .pdf, .txt, ảnh chụp rõ chữ..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
             />
 

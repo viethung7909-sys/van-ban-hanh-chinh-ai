@@ -84,11 +84,10 @@ function isBoilerplateOrBannerLine(line: string): boolean {
     "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
     "CONG HOA XA HOI CHU NGHIA VIET NAM",
     "ĐỘC LẬP - TỰ DO - HẠNH PHÚC",
+    "ĐỘC LẬP – TỰ DO – HẠNH PHÚC",
     "ĐỘC LẬP, TỰ DO, HẠNH PHÚC",
     "DOC LAP - TU DO - HANH PHUC",
     "ĐẢNG CỘNG SẢN VIỆT NAM",
-    "BỘ CÔNG AN",
-    "CÔNG AN TỈNH ĐỒNG THÁP",
     "NƠI NHẬN",
     "NHƯ TRÊN",
     "LÃNH ĐẠO CƠ QUAN (ĐỂ B/C)",
@@ -100,18 +99,6 @@ function isBoilerplateOrBannerLine(line: string): boolean {
   ]);
 
   if (boilerplateExact.has(normalized)) return true;
-  if (/^(SỐ|KÝ HIỆU)\s*:?\s*\S+/i.test(t) && t.length < 45) return true;
-  if (
-    /^(TỈNH|HUYỆN|XÃ|PHƯỜNG|THỊ TRẤN|SỞ|BAN|NGÀNH|CÔNG AN|UBND|HĐND)\b/i.test(
-      t
-    ) &&
-    t.length < 55 &&
-    !/\b(YÊU CẦU|TRIỂN KHAI|THỰC HIỆN|BÁO CÁO|ĐỀ NGHỊ|KIẾN NGHỊ|RÀ SOÁT|CHỈ ĐẠO|NHIỆM VỤ)\b/i.test(
-      t
-    )
-  ) {
-    return true;
-  }
   if (/^[^\s,]+,\s*ngày\s+\d{1,2}\s+tháng\s+\d{1,2}\s+năm\s+\d{4}/i.test(t)) {
     return true;
   }
@@ -149,7 +136,7 @@ function parseApiResponseSafely(rawText: string): {
       return { data: parsed as Record<string, unknown>, plainError: null };
     }
   } catch {
-    // Phản hồi không phải JSON hợp lệ (ví dụ "An error occurred..." hoặc trang HTML lỗi)
+    // Phản hồi không phải JSON hợp lệ
   }
 
   const compact = trimmed.replace(/\s+/g, " ").slice(0, 180);
@@ -157,7 +144,7 @@ function parseApiResponseSafely(rawText: string): {
     return {
       data: null,
       plainError:
-        "Máy chủ gặp sự cố xử lý tệp (có thể do tệp PDF quá lớn hoặc quá thời gian chờ).",
+        "Máy chủ gặp sự cố xử lý tệp (có thể do tệp PDF lớn hoặc quá thời gian chờ).",
     };
   }
   if (/request entity too large|413/i.test(compact)) {
@@ -186,10 +173,10 @@ async function extractViaGeminiApi(
   const mode = options?.mode || "extract";
   if (mode === "synthesize_report") {
     onProgress?.(
-      "AI đang đọc nội dung, chắt lọc yêu cầu cốt lõi và tổng hợp dự thảo..."
+      `AI đang phân tích tài liệu căn cứ và soạn dự thảo ${options?.docTypeName || "văn bản"} phù hợp...`
     );
   } else if (file) {
-    onProgress?.(`Đang dùng AI đọc & nhận diện chữ từ "${file.name}"...`);
+    onProgress?.(`Đang dùng AI đọc & nhận diện nội dung từ "${file.name}"...`);
   }
 
   const formData = new FormData();
@@ -252,13 +239,13 @@ async function extractViaGeminiApi(
 
   if (highDemand || /high demand|503|overloaded/i.test(errMsg)) {
     throw new Error(
-      `Máy chủ AI hiện đang quá tải tạm thời. Hãy thử lại sau vài giây hoặc chụp ảnh các trang trọng tâm để xử lý nhanh hơn.`
+      "Máy chủ AI hiện quá tải tạm thời — hệ thống tự phân tích cấu trúc tài liệu tại máy để dựng dự thảo."
     );
   }
 
   if (quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg)) {
     throw new Error(
-      `API hiện báo hết hạn mức (limit: 0). Hệ thống sẽ tự tổng hợp nội dung cốt lõi tại máy.`
+      "API hiện báo hết hạn mức — hệ thống tự phân tích cấu trúc tài liệu tại máy để dựng dự thảo."
     );
   }
 
@@ -426,53 +413,242 @@ function analyzeAndNormalizeText(
   return { issues, normalized: fixed };
 }
 
-function distillCoreRequirementsLocal(rawContext: string): {
-  coreSubject: string;
-  corePoints: string[];
-} {
-  const cleanContext = cleanExtractedLines(rawContext);
-  const rawLines = cleanContext
-    ? cleanContext
-        .split(/\r?\n/)
-        .map((l) => l.replace(/^[-+*•\d.)]+\s*/, "").trim())
-        .filter((l) => l.length >= 8 && !isBoilerplateOrBannerLine(l))
-    : [];
+function extractDocumentCitations(rawContext: string): string[] {
+  const citations: string[] = [];
+  const docRefRegex =
+    /\b(Công văn|Kế hoạch|Quyết định|Nghị quyết|Thông báo|Chỉ thị|Đề án|Hướng dẫn|Kết luận)\s+(?:số\s+)?([0-9A-Za-zÀ-ỹ\-./]+)(?:\s+ngày\s+(\d{1,2}\/\d{1,2}\/\d{4}))?(?:\s+của\s+([^,.;\n]{4,90}))?/gi;
 
-  const requirementKeywords =
-    /\b(yêu cầu|triển khai|thực hiện|rà soát|kiểm tra|đôn đốc|báo cáo|đề xuất|kiến nghị|tổ chức|phối hợp|cập nhật|hoàn thành|xử lý|định danh|dữ liệu|hồ sơ|kế hoạch|chỉ tiêu|mục tiêu)\b/i;
-
-  const prioritized = rawLines.filter((l) => requirementKeywords.test(l));
-  const candidates = prioritized.length >= 2 ? prioritized : rawLines;
-
-  const uniquePoints: string[] = [];
-  for (const item of candidates) {
-    const normKey = item
-      .toLowerCase()
-      .replace(/[^a-zà-ỹ0-9]/gi, "")
-      .slice(0, 36);
-    if (!normKey) continue;
-    const isDup = uniquePoints.some(
-      (existing) =>
-        existing
-          .toLowerCase()
-          .replace(/[^a-zà-ỹ0-9]/gi, "")
-          .slice(0, 36) === normKey
-    );
-    if (!isDup) {
-      uniquePoints.push(item);
+  let match: RegExpExecArray | null;
+  while ((match = docRefRegex.exec(rawContext)) !== null) {
+    const kind = match[1];
+    const num = match[2];
+    const datePart = match[3] ? ` ngày ${match[3]}` : "";
+    const orgPart = match[4] ? ` của ${match[4].trim()}` : "";
+    const line = `Căn cứ ${kind} số ${num}${datePart}${orgPart};`;
+    if (
+      !citations.some(
+        (c) => c.toLowerCase().includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
+      )
+    ) {
+      citations.push(line);
     }
-    if (uniquePoints.length >= 6) break;
+    if (citations.length >= 5) break;
   }
 
-  const coreSubject =
-    uniquePoints[0] || "kết quả rà soát, triển khai các nhiệm vụ được giao";
+  const standaloneNumMatch = rawContext.match(
+    /Số\s*:?\s*([0-9]+\/[0-9A-Za-zÀ-ỹ\-]+)/i
+  );
+  if (citations.length === 0 && standaloneNumMatch) {
+    const topicMatch = rawContext.match(/V\/v\s+([^\n]{6,120})/i);
+    citations.push(
+      `Căn cứ Văn bản số ${standaloneNumMatch[1]}${
+        topicMatch ? ` về việc ${topicMatch[1].trim()}` : ""
+      };`
+    );
+  }
+
+  return citations;
+}
+
+function buildDynamicDraftFromDocument(
+  targetDoc: DocTypeOption,
+  rawContext: string,
+  targetSysId: SystemId
+): {
+  subjectLine: string;
+  basesLines: string[];
+  bodyDraft: string;
+  summaryNote: string;
+} {
+  const lines = cleanExtractedLines(rawContext)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 4 && !isBoilerplateOrBannerLine(l));
+
+  const extractedCitations = extractDocumentCitations(rawContext);
+  const basesLines =
+    extractedCitations.length > 0
+      ? [
+          ...extractedCitations,
+          "Căn cứ tình hình thực tế triển khai thực hiện nhiệm vụ tại cơ quan, đơn vị;",
+        ]
+      : ["Căn cứ nội dung văn bản chỉ đạo và tình hình thực tế tại cơ quan, đơn vị;"];
+
+  const vvLine = lines.find((l) => /^V\/v\s+/i.test(l));
+  const headingTopic = lines.find(
+    (l) =>
+      l.length >= 12 &&
+      l.length <= 150 &&
+      !/^(Số|Kính gửi|Nơi nhận|PHỤ LỤC|STT|Chỉ tiêu)/i.test(l)
+  );
+  const rawTopic = vvLine
+    ? vvLine.replace(/^V\/v\s+/i, "").trim()
+    : headingTopic || "triển khai thực hiện các nhiệm vụ theo tài liệu căn cứ";
+
+  const cleanTopic =
+    rawTopic.length > 125 ? `${rawTopic.slice(0, 122).trim()}...` : rawTopic;
+
+  const docUpper = targetDoc.name.toUpperCase();
+  const isReport = targetDoc.code === "BC" || docUpper.includes("BÁO CÁO");
+  const isPlan = targetDoc.code === "KH" || docUpper.includes("KẾ HOẠCH");
+  const isSubmission = targetDoc.code === "TTr" || docUpper.includes("TỜ TRÌNH");
+
+  let subjectLine = cleanTopic;
+  if (targetSysId === "dang" && targetDoc.code === "CV") {
+    subjectLine = cleanTopic.toLowerCase().startsWith("về việc")
+      ? cleanTopic
+      : `về việc ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
+  } else if (isReport) {
+    subjectLine = /^báo cáo\b/i.test(cleanTopic)
+      ? cleanTopic
+      : `Báo cáo kết quả thực hiện ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
+  } else if (isPlan) {
+    subjectLine = /^kế hoạch\b/i.test(cleanTopic)
+      ? cleanTopic
+      : `Kế hoạch triển khai thực hiện ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
+  } else if (isSubmission) {
+    subjectLine = /^tờ trình\b/i.test(cleanTopic)
+      ? cleanTopic
+      : `Tờ trình về việc ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
+  } else if (targetDoc.code === "CV") {
+    subjectLine = /^v\/v\b|^về việc\b/i.test(cleanTopic)
+      ? cleanTopic
+      : `V/v ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
+  }
+
+  interface DocSection {
+    title: string;
+    items: string[];
+  }
+
+  const sections: DocSection[] = [];
+  let currentSec: DocSection | null = null;
+
+  for (const line of lines) {
+    if (
+      /^(Kính gửi|Nơi nhận|STT|Văn bản giao|Kết quả thực hiện|Điểm nổi bật|Nguyên nhân|Giải pháp)/i.test(
+        line
+      )
+    ) {
+      continue;
+    }
+
+    const isMajorHeading =
+      /^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/.test(line) ||
+      /^Phần\s+(I|II|III|IV|V|\d+)/i.test(line);
+
+    if (isMajorHeading) {
+      currentSec = {
+        title: line.replace(/^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/, "").trim(),
+        items: [],
+      };
+      sections.push(currentSec);
+      continue;
+    }
+
+    const cleanedItem = line
+      .replace(/^[-+*•]+\s*/, "")
+      .replace(/^\d+[.)]\s*/, "")
+      .trim();
+
+    if (cleanedItem.length < 10) continue;
+
+    if (!currentSec) {
+      currentSec = {
+        title: "CÁC NỘI DUNG, NHIỆM VỤ TRỌNG TÂM THEO TÀI LIỆU",
+        items: [],
+      };
+      sections.push(currentSec);
+    }
+
+    const dupKey = cleanedItem.toLowerCase().slice(0, 42);
+    if (
+      !currentSec.items.some((x) => x.toLowerCase().slice(0, 42) === dupKey) &&
+      currentSec.items.length < 12
+    ) {
+      currentSec.items.push(cleanedItem);
+    }
+  }
+
+  const validSections = sections.filter((s) => s.items.length > 0).slice(0, 6);
+  const totalExtractedItems = validSections.reduce(
+    (acc, s) => acc + s.items.length,
+    0
+  );
+
+  const romanNumerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+  const bodyBlocks: string[] = [];
+
+  if (isReport) {
+    bodyBlocks.push(
+      "Thực hiện các văn bản chỉ đạo nêu trên, cơ quan, đơn vị báo cáo kết quả triển khai thực hiện với các nội dung cụ thể sau (bổ sung số liệu thực tế vào các mục [...]):"
+    );
+    validSections.forEach((sec, idx) => {
+      bodyBlocks.push(`${romanNumerals[idx]}. ${sec.title.toUpperCase()}`);
+      sec.items.forEach((item, itemIdx) => {
+        const cleanItem = item.replace(/[.。]+$/, "");
+        bodyBlocks.push(
+          `${itemIdx + 1}. ${cleanItem}: Kết quả thực hiện đạt [...]; tiến độ/mức độ hoàn thành [...].`
+        );
+      });
+    });
+    const nextIdx = validSections.length;
+    bodyBlocks.push(
+      `${romanNumerals[nextIdx] || "IV"}. ĐÁNH GIÁ CHUNG, TỒN TẠI VÀ GIẢI PHÁP`
+    );
+    bodyBlocks.push(
+      "- Kết quả nổi bật, cách làm hiệu quả tại đơn vị: [...]."
+    );
+    bodyBlocks.push(
+      "- Nhiệm vụ/chỉ tiêu chưa hoàn thành và nguyên nhân (khách quan, chủ quan): [...]."
+    );
+    bodyBlocks.push(
+      "- Giải pháp trọng tâm, lộ trình khắc phục và kiến nghị, đề xuất trong thời gian tới: [...]./."
+    );
+  } else if (isPlan) {
+    bodyBlocks.push("I. MỤC ĐÍCH, YÊU CẦU");
+    bodyBlocks.push(
+      `1. Mục đích: Tổ chức triển khai thực hiện nghiêm túc, hiệu quả các nội dung liên quan đến ${cleanTopic.toLowerCase()} với mục tiêu cụ thể [...].`
+    );
+    bodyBlocks.push(
+      "2. Yêu cầu: Bảo đảm tiến độ, chất lượng, phân công rõ trách nhiệm từng bộ phận, cá nhân chủ trì và phối hợp."
+    );
+    bodyBlocks.push("II. NỘI DUNG VÀ NHIỆM VỤ TRIỂN KHAI");
+    let seq = 1;
+    validSections.forEach((sec) => {
+      bodyBlocks.push(`* Nhóm nội dung: ${sec.title}`);
+      sec.items.forEach((item) => {
+        bodyBlocks.push(
+          `${seq++}. ${item.replace(/[.。]+$/, "")} — Đơn vị chủ trì: [...]; Thời gian hoàn thành: [...].`
+        );
+      });
+    });
+    bodyBlocks.push("III. TỔ CHỨC THỰC HIỆN");
+    bodyBlocks.push(
+      "Các bộ phận chuyên môn căn cứ Kế hoạch này xây dựng tiến độ chi tiết, định kỳ báo cáo kết quả về [...] trước ngày [...]./."
+    );
+  } else {
+    bodyBlocks.push(
+      `Căn cứ nội dung tài liệu liên quan đến ${cleanTopic.toLowerCase()}, cơ quan, đơn vị triển khai/đề nghị thực hiện các nội dung trọng tâm sau (bổ sung thông tin, số liệu cụ thể tại [...]):`
+    );
+    validSections.forEach((sec, idx) => {
+      bodyBlocks.push(`${romanNumerals[idx]}. ${sec.title.toUpperCase()}`);
+      sec.items.forEach((item, itemIdx) => {
+        bodyBlocks.push(
+          `${itemIdx + 1}. ${item.replace(/[.。]+$/, "")} (Chi tiết/số liệu/thời hạn: [...]).`
+        );
+      });
+    });
+    bodyBlocks.push(
+      "Đề nghị các cơ quan, đơn vị, bộ phận liên quan quan tâm phối hợp, tổ chức thực hiện bảo đảm tiến độ và chất lượng quy định./."
+    );
+  }
 
   return {
-    coreSubject,
-    corePoints:
-      uniquePoints.length > 0
-        ? uniquePoints
-        : ["Triển khai thực hiện đầy đủ các nhiệm vụ theo văn bản căn cứ."],
+    subjectLine,
+    basesLines,
+    bodyDraft: bodyBlocks.join(PARA_SEP),
+    summaryNote: `Đã phân tích tài liệu (${validSections.length} nhóm mục, ${totalExtractedItems} nội dung/chỉ tiêu) và dựng dự thảo ${targetDoc.name} phù hợp kèm chỗ điền số liệu [...].`,
   };
 }
 
@@ -565,61 +741,6 @@ export default function EditorWorkspace({
     [bodyText, isPartySystem]
   );
 
-  const applyLocalSynthesizedDraft = (
-    targetDoc: DocTypeOption,
-    contextText: string,
-    targetSysId: SystemId,
-    reasonPrefix?: string
-  ) => {
-    const { coreSubject, corePoints } = distillCoreRequirementsLocal(contextText);
-    const shortSubject =
-      coreSubject.length > 110
-        ? `${coreSubject.slice(0, 107).trim()}...`
-        : coreSubject;
-
-    setSubject(
-      targetSysId === "dang" && targetDoc.code === "CV"
-        ? shortSubject.toLowerCase().startsWith("về việc")
-          ? shortSubject
-          : `về việc ${shortSubject.charAt(0).toLowerCase()}${shortSubject.slice(1)}`
-        : /^báo cáo\b/i.test(shortSubject)
-        ? shortSubject
-        : targetDoc.code === "BC"
-        ? `Báo cáo kết quả thực hiện: ${shortSubject}`
-        : shortSubject
-    );
-
-    const isReportLike =
-      targetDoc.code === "BC" || targetDoc.name.toUpperCase().includes("BÁO CÁO");
-
-    const drafted = isReportLike
-      ? [
-          "I. NỘI DUNG CỐT LÕI VÀ YÊU CẦU TRIỂN KHAI",
-          `Qua nghiên cứu tài liệu căn cứ, các yêu cầu trọng tâm cần tập trung thực hiện gồm: ${corePoints
-            .map((p) => p.replace(/[.。]+$/, ""))
-            .join("; ")}.`,
-          "II. TÌNH HÌNH THỰC HIỆN VÀ KẾT QUẢ BƯỚC ĐẦU",
-          "Đơn vị đã rà soát hiện trạng, phân công nhiệm vụ cụ thể theo chức năng và tổ chức triển khai các nội dung yêu cầu đúng quy định, bảo đảm tiến độ và chất lượng.",
-          "III. KHÓ KHĂN, VƯỚNG MẮC VÀ KIẾN NGHỊ, ĐỀ XUẤT",
-          "Trong quá trình triển khai, đơn vị tổng hợp các vướng mắc thực tiễn phát sinh và kiến nghị, đề xuất phương án xử lý để bảo đảm thống nhất, hiệu quả./.",
-        ]
-      : [
-          "I. NỘI DUNG CỐT LÕI CẦN THỰC HIỆN",
-          ...corePoints.map(
-            (pt, i) => `${i + 1}. ${pt.replace(/[.。]+$/, "")}.`
-          ),
-          "II. TỔ CHỨC THỰC HIỆN",
-          "Các bộ phận, cá nhân liên quan căn cứ nội dung trên tổ chức thực hiện nghiêm túc, báo cáo kết quả đúng thời hạn./.",
-        ];
-
-    const joined = drafted.join(PARA_SEP);
-    setOriginalSnapshot(joined);
-    setBodyText(joined);
-    setDocAutoNotice(
-      `${reasonPrefix ? `${reasonPrefix} ` : ""}Đã chắt lọc ${corePoints.length} ý cốt lõi và dựng ${targetDoc.name} (đã loại bỏ quốc hiệu, tiêu ngữ, biểu ngữ).`
-    );
-  };
-
   const buildFromReferenceText = async (
     targetDoc: DocTypeOption,
     contextText: string,
@@ -633,8 +754,18 @@ export default function EditorWorkspace({
       return;
     }
 
+    const dynamicLocal = buildDynamicDraftFromDocument(
+      targetDoc,
+      cleanContext,
+      targetSysId
+    );
+
     if (localOnlyMode) {
-      applyLocalSynthesizedDraft(targetDoc, cleanContext, targetSysId);
+      setSubject(dynamicLocal.subjectLine);
+      setBasesText(dynamicLocal.basesLines.join(NL));
+      setOriginalSnapshot(dynamicLocal.bodyDraft);
+      setBodyText(dynamicLocal.bodyDraft);
+      setDocAutoNotice(dynamicLocal.summaryNote);
       return;
     }
 
@@ -644,7 +775,7 @@ export default function EditorWorkspace({
         mode: "synthesize_report",
         docTypeName: targetDoc.name,
         systemName: SYSTEMS[targetSysId].name,
-        contextText: cleanContext.slice(0, 12000),
+        contextText: cleanContext.slice(0, 18000),
       });
 
       const blocks = aiDraft
@@ -654,7 +785,25 @@ export default function EditorWorkspace({
 
       if (blocks.length >= 2) {
         const firstLine = blocks[0].split(/\n/)[0].trim();
-        if (firstLine && firstLine.length <= 150) {
+        const extractedBases: string[] = [];
+        const remainingBlocks: string[] = [];
+
+        blocks.slice(1).forEach((blk) => {
+          const linesInBlk = blk.split(/\n/).map((l) => l.trim());
+          const nonBaseLines: string[] = [];
+          linesInBlk.forEach((l) => {
+            if (/^Căn cứ\s+/i.test(l)) {
+              extractedBases.push(l.endsWith(";") ? l : `${l};`);
+            } else if (l) {
+              nonBaseLines.push(l);
+            }
+          });
+          if (nonBaseLines.length > 0) {
+            remainingBlocks.push(nonBaseLines.join(NL));
+          }
+        });
+
+        if (firstLine && firstLine.length <= 180) {
           setSubject(
             targetSysId === "dang" && targetDoc.code === "CV"
               ? firstLine.toLowerCase().startsWith("về việc")
@@ -662,25 +811,40 @@ export default function EditorWorkspace({
                 : `về việc ${firstLine.charAt(0).toLowerCase()}${firstLine.slice(1)}`
               : firstLine
           );
-          const restBody = blocks.slice(1).join(PARA_SEP);
-          setOriginalSnapshot(restBody);
-          setBodyText(restBody);
-        } else {
-          setOriginalSnapshot(aiDraft);
-          setBodyText(aiDraft);
         }
+
+        if (extractedBases.length > 0) {
+          setBasesText(extractedBases.join(NL));
+        } else {
+          setBasesText(dynamicLocal.basesLines.join(NL));
+        }
+
+        const finalBody =
+          remainingBlocks.length > 0
+            ? remainingBlocks.join(PARA_SEP)
+            : blocks.slice(1).join(PARA_SEP);
+
+        setOriginalSnapshot(finalBody);
+        setBodyText(finalBody);
         setDocAutoNotice(
-          `AI đã đọc, chắt lọc nội dung cốt lõi và dựng ${targetDoc.name} gọn gàng (không đưa tiêu đề biểu ngữ).`
+          `AI đã phân tích toàn bộ tài liệu căn cứ và soạn dự thảo ${targetDoc.name} tương ứng (kèm chỗ trống [...] để bổ sung số liệu).`
         );
       } else {
-        applyLocalSynthesizedDraft(targetDoc, cleanContext, targetSysId);
+        setSubject(dynamicLocal.subjectLine);
+        setBasesText(dynamicLocal.basesLines.join(NL));
+        setOriginalSnapshot(dynamicLocal.bodyDraft);
+        setBodyText(dynamicLocal.bodyDraft);
+        setDocAutoNotice(dynamicLocal.summaryNote);
       }
     } catch (err) {
-      applyLocalSynthesizedDraft(
-        targetDoc,
-        cleanContext,
-        targetSysId,
-        err instanceof Error ? `(${err.message})` : undefined
+      setSubject(dynamicLocal.subjectLine);
+      setBasesText(dynamicLocal.basesLines.join(NL));
+      setOriginalSnapshot(dynamicLocal.bodyDraft);
+      setBodyText(dynamicLocal.bodyDraft);
+      setDocAutoNotice(
+        `${dynamicLocal.summaryNote}${
+          err instanceof Error ? ` (${err.message})` : ""
+        }`
       );
     } finally {
       setIsReadingFile(false);
@@ -1113,7 +1277,7 @@ export default function EditorWorkspace({
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>
-              {localOnlyMode ? "Xử lý tại máy" : "AI lọc cốt lõi & đọc tệp"}
+              {localOnlyMode ? "Xử lý tại máy" : "AI phân tích & soạn động"}
             </span>
           </button>
 
@@ -1196,7 +1360,7 @@ export default function EditorWorkspace({
         </div>
 
         <div className="text-[11px] text-slate-600">
-          Tự lọc bỏ tiêu đề biểu ngữ; đọc &amp; chắt lọc yêu cầu cốt lõi để dựng dự thảo.
+          Tự động phân tích từng tài liệu tải lên &amp; loại văn bản đang chọn để dựng dự thảo phù hợp.
         </div>
       </div>
 

@@ -74,7 +74,6 @@ function isBoilerplateOrBannerLine(line: string): boolean {
   if (/^\[Tài liệu:.*\]$/i.test(t) || /^\[Trang \d+/i.test(t)) return true;
   if (/^\$[\^\w]+\$$/.test(t) || /^[\*\-_~=•·+]+$/.test(t)) return true;
 
-  // Lọc bỏ tiêu đề quốc hiệu, tiêu ngữ, cơ quan hành chính đầu trang, số/ký hiệu, nơi nhận, chữ ký
   const normalized = t
     .toUpperCase()
     .replace(/\s+/g, " ")
@@ -107,7 +106,7 @@ function isBoilerplateOrBannerLine(line: string): boolean {
       t
     ) &&
     t.length < 55 &&
-    !/\b(YÊU CẦU|TRIỂN KHAI|THỰC HIỆN|BÁO CÁO|ĐỀ NGHỊ|RÀ SOÁT|CHỈ ĐẠO|NHIỆM VỤ)\b/i.test(
+    !/\b(YÊU CẦU|TRIỂN KHAI|THỰC HIỆN|BÁO CÁO|ĐỀ NGHỊ|KIẾN NGHỊ|RÀ SOÁT|CHỈ ĐẠO|NHIỆM VỤ)\b/i.test(
       t
     )
   ) {
@@ -134,6 +133,44 @@ function cleanExtractedLines(raw: string): string {
     .join(NL)
     .replace(/\n{3,}/g, PARA_SEP)
     .trim();
+}
+
+function parseApiResponseSafely(rawText: string): {
+  data: Record<string, unknown> | null;
+  plainError: string | null;
+} {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) {
+    return { data: null, plainError: "Máy chủ trả về phản hồi rỗng." };
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object") {
+      return { data: parsed as Record<string, unknown>, plainError: null };
+    }
+  } catch {
+    // Phản hồi không phải JSON hợp lệ (ví dụ "An error occurred..." hoặc trang HTML lỗi)
+  }
+
+  const compact = trimmed.replace(/\s+/g, " ").slice(0, 180);
+  if (/^an error occurred/i.test(compact)) {
+    return {
+      data: null,
+      plainError:
+        "Máy chủ gặp sự cố xử lý tệp (có thể do tệp PDF quá lớn hoặc quá thời gian chờ).",
+    };
+  }
+  if (/request entity too large|413/i.test(compact)) {
+    return {
+      data: null,
+      plainError:
+        "Dung lượng tệp tải lên vượt giới hạn của máy chủ. Hãy nén PDF hoặc chụp ảnh các trang chính.",
+    };
+  }
+  return {
+    data: null,
+    plainError: `Phản hồi từ máy chủ không đúng định dạng JSON (${compact}).`,
+  };
 }
 
 async function extractViaGeminiApi(
@@ -169,18 +206,28 @@ async function extractViaGeminiApi(
     body: formData,
   });
 
-  const payload = await response.json();
-  if (response.ok) {
+  const rawBody = await response.text();
+  const { data: payload, plainError } = parseApiResponseSafely(rawBody);
+
+  if (response.ok && payload) {
+    const rawResult = typeof payload.text === "string" ? payload.text : "";
     const cleaned =
       mode === "synthesize_report"
-        ? (payload?.text || "").replace(/\r\n/g, NL).trim()
-        : cleanExtractedLines(payload?.text || "");
+        ? rawResult.replace(/\r\n/g, NL).trim()
+        : cleanExtractedLines(rawResult);
     if (cleaned) {
       return cleaned;
     }
   }
 
-  const errMsg = payload?.error || `Không đọc được tài liệu qua AI.`;
+  const payloadError =
+    payload && typeof payload.error === "string" ? payload.error : null;
+  const quotaExceeded = Boolean(payload && payload.quotaExceeded);
+  const highDemand = Boolean(payload && payload.highDemand);
+
+  const errMsg =
+    payloadError || plainError || "Không đọc được tài liệu qua AI.";
+
   const isImage =
     file &&
     ((file.type || "").startsWith("image/") ||
@@ -190,7 +237,7 @@ async function extractViaGeminiApi(
     file &&
     isImage &&
     mode === "extract" &&
-    (payload?.quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg))
+    (quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg))
   ) {
     onProgress?.(
       "API tạm hết hạn mức — đang chuyển sang OCR tiếng Việt trực tiếp trên máy..."
@@ -203,15 +250,15 @@ async function extractViaGeminiApi(
     }
   }
 
-  if (payload?.highDemand || /high demand|503|overloaded/i.test(errMsg)) {
+  if (highDemand || /high demand|503|overloaded/i.test(errMsg)) {
     throw new Error(
-      `Máy chủ AI hiện đang quá tải tạm thời. Hãy bấm lại sau vài giây hoặc rút gọn/chụp ảnh các trang chính để xử lý nhanh hơn.`
+      `Máy chủ AI hiện đang quá tải tạm thời. Hãy thử lại sau vài giây hoặc chụp ảnh các trang trọng tâm để xử lý nhanh hơn.`
     );
   }
 
-  if (/quota|limit:\s*0|429/i.test(errMsg)) {
+  if (quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg)) {
     throw new Error(
-      `API hiện báo hết hạn mức cho dự án này (limit: 0). Hệ thống sẽ tự chuyển sang bộ lọc & tổng hợp nội dung cốt lõi tại máy.`
+      `API hiện báo hết hạn mức (limit: 0). Hệ thống sẽ tự tổng hợp nội dung cốt lõi tại máy.`
     );
   }
 
@@ -391,14 +438,12 @@ function distillCoreRequirementsLocal(rawContext: string): {
         .filter((l) => l.length >= 8 && !isBoilerplateOrBannerLine(l))
     : [];
 
-  // Ưu tiên giữ các câu/dòng mang nội dung yêu cầu, nhiệm vụ, chỉ đạo, rà soát, báo cáo
   const requirementKeywords =
-    /\b(yêu cầu|triển khai|thực hiện|rà soát|kiểm tra|đôn đốc|báo cáo|đề xuất|kiến nghị|tổ chức|phối hợp|cập nhật|hoàn thành|xử lý|định danh|dữ liệu|hồ sơ)\b/i;
+    /\b(yêu cầu|triển khai|thực hiện|rà soát|kiểm tra|đôn đốc|báo cáo|đề xuất|kiến nghị|tổ chức|phối hợp|cập nhật|hoàn thành|xử lý|định danh|dữ liệu|hồ sơ|kế hoạch|chỉ tiêu|mục tiêu)\b/i;
 
   const prioritized = rawLines.filter((l) => requirementKeywords.test(l));
   const candidates = prioritized.length >= 2 ? prioritized : rawLines;
 
-  // Khử trùng lặp gần giống nhau
   const uniquePoints: string[] = [];
   for (const item of candidates) {
     const normKey = item

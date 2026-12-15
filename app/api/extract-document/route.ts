@@ -3,77 +3,87 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const GEMINI_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "gemini-1.5-flash",
+];
+
+function buildPromptForMode(
+  mode: string,
+  docTypeName: string,
+  systemName: string,
+  contextText: string
+): string {
+  if (mode === "synthesize_report") {
+    return [
+      `Bạn là chuyên viên soạn thảo văn bản hành chính/Đảng chuyên nghiệp (${systemName}).`,
+      `Nhiệm vụ: Đọc kỹ toàn bộ nội dung tài liệu căn cứ bên dưới và soạn thảo một dự thảo "${docTypeName}" HOÀN CHỈNH, BÁM SÁT TỪNG NỘI DUNG, ĐỀ MỤC VÀ CHỈ TIÊU CỦA CHÍNH TÀI LIỆU ĐÓ (không dùng văn mẫu chung chung, không bịa nội dung ngoài tài liệu).`,
+      "",
+      "Yêu cầu bắt buộc:",
+      "1. Dòng đầu tiên (1 dòng duy nhất): Trích yếu ngắn gọn, súc tích đúng chủ đề của tài liệu và loại văn bản cần soạn (không kèm chữ 'Trích yếu:').",
+      "2. Tiếp theo là các dòng 'Căn cứ ...;' được trích xuất chính xác từ số, ký hiệu, ngày tháng năm và cơ quan ban hành của tài liệu gửi lên (nếu có nhiều văn bản được viện dẫn trong tài liệu thì liệt kê đầy đủ theo thứ tự hiệu lực).",
+      `3. Phần nội dung chính của ${docTypeName}:`,
+      "   - Chia thành các mục La Mã (I, II, III...) và tiểu mục (1, 2, 3...) phản ánh ĐẦY ĐỦ toàn bộ các nhóm nhiệm vụ, lĩnh vực, chỉ tiêu, đối tượng, thời hạn có trong tài liệu tải lên.",
+      "   - Với mỗi chỉ tiêu hoặc nhiệm vụ được giao trong tài liệu: giữ nguyên tên chỉ tiêu/nhiệm vụ và định mức được giao (nếu có), đồng thời chèn sẵn ký hiệu [...] ở những chỗ cần người dùng điền số liệu thực hiện, tỷ lệ đạt được, kinh phí giải ngân, mô hình nổi bật, nguyên nhân tồn tại và lộ trình khắc phục.",
+      "   - Nếu văn bản đích là KẾ HOẠCH: trình bày đủ Mục đích - Yêu cầu, Nội dung thực hiện theo từng nhóm việc trong tài liệu (kèm mốc thời gian [...]), Tổ chức thực hiện.",
+      "   - Nếu văn bản đích là CÔNG VĂN / TỜ TRÌNH / THÔNG BÁO: trình bày rõ lý do/căn cứ, từng nội dung đề nghị/triển khai/thông báo bám sát tài liệu và phần đề nghị phối hợp/tổ chức thực hiện.",
+      "4. Tuyệt đối KHÔNG chèn Quốc hiệu, Tiêu ngữ, tên Đảng, tên cơ quan ban hành, Số/Ký hiệu, ngày tháng góc trên, Nơi nhận hay chữ ký (hệ thống đã tự bố cục trên trang A4).",
+      "5. Kết thúc đoạn cuối cùng bằng dấu ./.",
+      "",
+      "Nội dung tài liệu căn cứ cần phân tích:",
+      contextText,
+    ].join("\n");
+  }
+
+  return [
+    "Hãy trích xuất toàn bộ nội dung chính văn của tài liệu này thành văn bản tiếng Việt rõ ràng, chính xác, giữ nguyên cấu trúc các mục, bảng chỉ tiêu, số văn bản, ngày ban hành và nội dung nhiệm vụ.",
+    "Bỏ qua phần tiêu đề biểu ngữ lặp lại đầu trang như: CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM, Độc lập - Tự do - Hạnh phúc, ĐẢNG CỘNG SẢN VIỆT NAM.",
+    "Nếu có bảng biểu hoặc phụ lục chỉ tiêu, hãy trình bày từng dòng rõ ràng: tên chỉ tiêu | mức giao/yêu cầu | văn bản giao.",
+  ].join("\n");
+}
 
 export async function POST(req: NextRequest) {
   try {
     const apiKey =
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-      process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-
+      process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
     if (!apiKey) {
       return NextResponse.json(
         {
           error:
-            "Chưa cấu hình biến môi trường GEMINI_API_KEY trên Vercel. Vui lòng thêm GEMINI_API_KEY trong Settings > Environment Variables rồi Redeploy.",
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hệ thống sẽ dùng bộ phân tích cấu trúc tài liệu tại máy.",
+          quotaExceeded: true,
         },
         { status: 500 }
       );
     }
 
     const formData = await req.formData();
-    const file = formData.get("file");
+    const file = formData.get("file") as File | null;
     const mode = String(formData.get("mode") || "extract");
     const docTypeName = String(formData.get("docTypeName") || "BÁO CÁO");
-    const systemName = String(formData.get("systemName") || "Hành chính");
+    const systemName = String(
+      formData.get("systemName") || "Văn bản Hành chính (NĐ 30/2020/NĐ-CP)"
+    );
     const contextText = String(formData.get("contextText") || "");
 
-    const modelsToTry = [
-      "gemini-3.5-flash-lite",
-      "gemini-4-hydrogen",
-      "gemini-3.8-flash",
-    ];
+    const prompt = buildPromptForMode(
+      mode,
+      docTypeName,
+      systemName,
+      contextText
+    );
 
-    let lastError =
-      "Mô hình AI đang quá tải tạm thời. Vui lòng thử lại sau ít giây.";
-    let isQuotaExceeded = false;
-    let isHighDemand = false;
+    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
 
-    const parts: Array<Record<string, unknown>> = [];
-
-    if (mode === "synthesize_report") {
-      const synthesisPrompt = [
-        `Bạn là chuyên viên soạn thảo văn bản công vụ Việt Nam (${systemName}).`,
-        `Hãy đọc kỹ tài liệu/căn cứ dưới đây, tự động loại bỏ hoàn toàn phần quốc hiệu, tiêu ngữ, tên cơ quan ban hành, số/ký hiệu văn bản, địa danh/ngày tháng, phần nơi nhận, chữ ký và các ký hiệu/mã bảng rác.`,
-        `Hãy chắt lọc đúng các NỘI DUNG CỐT LÕI và YÊU CẦU CẦN THỰC HIỆN, sau đó dựng một dự thảo ${docTypeName} mạch lạc, cô đọng, đúng văn phong công vụ.`,
-        `Trình bày rõ ràng theo các mục I, II, III (không lặp lại câu mẫu máy móc cho từng dòng lẻ tẻ, không đưa tiêu đề biểu ngữ vào nội dung). Ở dòng đầu tiên, ghi ngắn gọn tên trích yếu phù hợp với nội dung cốt lõi, sau đó xuống 2 dòng trắng rồi tới nội dung dự thảo.`,
-        contextText ? `\n--- NỘI DUNG TÀI LIỆU / CĂN CỨ ---\n${contextText}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-
-      parts.push({ text: synthesisPrompt });
-    } else {
-      const extractPrompt =
-        "Hãy trích xuất toàn bộ nội dung văn bản tiếng Việt có trong tệp này một cách chính xác, đầy đủ từng trang, từng mục, số hiệu, căn cứ pháp lý, ngày tháng, nội dung và bảng biểu (trình bày từng dòng rõ ràng). Chỉ trả về phần nội dung văn bản đã trích xuất, không thêm lời chào hay nhận xét.";
-      parts.push({ text: extractPrompt });
-    }
-
-    if (file && file instanceof File) {
+    if (file) {
       const arrayBuffer = await file.arrayBuffer();
       const base64Data = Buffer.from(arrayBuffer).toString("base64");
-      const lowerName = file.name.toLowerCase();
       const mimeType =
-        file.type && file.type !== "application/octet-stream"
-          ? file.type
-          : lowerName.endsWith(".pdf")
+        file.type ||
+        (file.name.toLowerCase().endsWith(".pdf")
           ? "application/pdf"
-          : lowerName.endsWith(".png")
-          ? "image/png"
-          : lowerName.endsWith(".webp")
-          ? "image/webp"
-          : "image/jpeg";
+          : "image/jpeg");
 
       parts.push({
         inline_data: {
@@ -83,82 +93,78 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (parts.length === 0) {
-      return NextResponse.json(
-        { error: "Không có dữ liệu tệp hoặc nội dung để xử lý." },
-        { status: 400 }
-      );
-    }
+    let lastError = "Không thể xử lý tài liệu qua Gemini API.";
+    let quotaFlag = false;
+    let highDemandFlag = false;
 
-    for (const modelName of modelsToTry) {
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
-            apiKey
-          )}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts }],
-              generationConfig: {
-                temperature: 0.2,
-              },
-            }),
-          }
-        );
+    for (const model of GEMINI_MODELS) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`;
 
-        const data = await response.json();
+      const geminiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 4096,
+          },
+        }),
+      });
 
-        if (!response.ok) {
-          const msg =
-            data?.error?.message || `Lỗi Gemini API (${response.status})`;
-          lastError = msg;
+      const resText = await geminiRes.text();
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = JSON.parse(resText);
+      } catch {
+        resJson = null;
+      }
 
-          if (
-            response.status === 429 ||
-            /quota|exceeded|limit:\s*0/i.test(msg)
-          ) {
-            isQuotaExceeded = true;
-          }
-
-          if (
-            response.status === 503 ||
-            /high demand|overloaded|unavailable/i.test(msg)
-          ) {
-            isHighDemand = true;
-            if (attempt < 2) {
-              await sleep(1200 * attempt);
-              continue;
-            }
-          }
-
-          break;
-        }
-
-        const extractedText =
-          data?.candidates?.[0]?.content?.parts
-            ?.map((p: { text?: string }) => p.text || "")
+      if (geminiRes.ok && resJson) {
+        const candidates = resJson.candidates as
+          | Array<{
+              content?: { parts?: Array<{ text?: string }> };
+            }>
+          | undefined;
+        const outputText =
+          candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || "")
             .join("\n")
             .trim() || "";
 
-        if (extractedText) {
-          return NextResponse.json({
-            text: extractedText,
-            model: modelName,
-          });
+        if (outputText) {
+          return NextResponse.json({ text: outputText, model });
         }
-        break;
+      }
+
+      const apiErrMsg =
+        (
+          resJson?.error as
+            | { message?: string; status?: string }
+            | undefined
+        )?.message || resText.slice(0, 200);
+
+      lastError = apiErrMsg;
+      if (geminiRes.status === 429 || /quota|limit:\s*0/i.test(apiErrMsg)) {
+        quotaFlag = true;
+      }
+      if (
+        geminiRes.status === 503 ||
+        /high demand|overloaded|unavailable/i.test(apiErrMsg)
+      ) {
+        highDemandFlag = true;
       }
     }
 
     return NextResponse.json(
       {
         error: lastError,
-        quotaExceeded: isQuotaExceeded,
-        highDemand: isHighDemand,
+        quotaExceeded: quotaFlag,
+        highDemand: highDemandFlag,
       },
-      { status: isQuotaExceeded ? 429 : isHighDemand ? 503 : 502 }
+      { status: quotaFlag ? 429 : highDemandFlag ? 503 : 500 }
     );
   } catch (err) {
     return NextResponse.json(
@@ -166,7 +172,7 @@ export async function POST(req: NextRequest) {
         error:
           err instanceof Error
             ? err.message
-            : "Lỗi xử lý tệp trên máy chủ.",
+            : "Lỗi máy chủ khi trích xuất tài liệu.",
       },
       { status: 500 }
     );

@@ -172,34 +172,10 @@ async function extractTextFromPdfFile(
 ): Promise<string> {
   onProgress?.(`Đang mở tệp PDF "${file.name}"...`);
 
-  let pdfjsLib: {
-    GlobalWorkerOptions?: { workerSrc?: string };
-    getDocument: (params: {
-      data: Uint8Array;
-      useSystemFonts?: boolean;
-      disableWorker?: boolean;
-    }) => {
-      promise: Promise<{
-        numPages: number;
-        getPage: (p: number) => Promise<{
-          getTextContent: () => Promise<{
-            items: Array<{ str?: string; hasEOL?: boolean }>;
-          }>;
-          getViewport: (params: { scale: number }) => {
-            width: number;
-            height: number;
-          };
-          render: (params: {
-            canvasContext: CanvasRenderingContext2D;
-            viewport: { width: number; height: number };
-          }) => { promise: Promise<void> };
-        }>;
-      }>;
-    };
-  };
-
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let pdfjsLib: any;
   try {
-    pdfjsLib = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as typeof pdfjsLib;
+    pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
   } catch (err) {
     throw new Error(
       `Không tải được thư viện đọc PDF: ${
@@ -212,9 +188,8 @@ async function extractTextFromPdfFile(
     pdfjsLib.GlobalWorkerOptions.workerSrc = await resolveWorkerUrl();
   }
 
-  let pdfDoc: Awaited<
-    ReturnType<ReturnType<typeof pdfjsLib.getDocument>["promise"]>
-  > | null = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let pdfDoc: any = null;
 
   try {
     pdfDoc = await pdfjsLib.getDocument({
@@ -231,13 +206,15 @@ async function extractTextFromPdfFile(
     } catch (err) {
       throw new Error(
         `Không mở được cấu trúc PDF "${file.name}" (${
-          err instanceof Error ? err.message : "tệp có thể bị mã hóa hoặc hỏng cấu trúc"
+          err instanceof Error
+            ? err.message
+            : "tệp có thể bị mã hóa hoặc hỏng cấu trúc"
         }). Hãy thử xuất lại PDF hoặc chụp ảnh từng trang.`
       );
     }
   }
 
-  const maxPages = Math.min(pdfDoc.numPages, 20);
+  const maxPages = Math.min(Number(pdfDoc.numPages || 1), 20);
   const extractedPages: string[] = [];
   const scanPageIndices: number[] = [];
 
@@ -247,8 +224,8 @@ async function extractTextFromPdfFile(
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
       let pageLine = "";
-      for (const item of textContent.items) {
-        if (typeof item.str === "string") {
+      for (const item of textContent.items || []) {
+        if (item && typeof item.str === "string") {
           pageLine += item.str;
           if (item.hasEOL) {
             pageLine += NL;

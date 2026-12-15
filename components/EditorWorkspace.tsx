@@ -93,19 +93,41 @@ async function extractViaGeminiApi(
   });
 
   const payload = await response.json();
-  if (!response.ok) {
+  if (response.ok) {
+    const cleaned = cleanExtractedLines(payload?.text || "");
+    if (cleaned) {
+      return cleaned;
+    }
+  }
+
+  const errMsg =
+    payload?.error || `Không đọc được tệp "${file.name}" qua Gemini API.`;
+  const isImage =
+    (file.type || "").startsWith("image/") ||
+    /\.(png|jpe?g|webp|bmp|gif|tif?f)$/i.test(file.name);
+
+  if (
+    isImage &&
+    (payload?.quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg))
+  ) {
+    onProgress?.(
+      "API tạm hết hạn mức — đang chuyển sang OCR tiếng Việt trực tiếp trên máy..."
+    );
+    const Tesseract = await import("tesseract.js");
+    const { data } = await Tesseract.recognize(file, "vie+eng");
+    const ocrCleaned = cleanExtractedLines(data.text || "");
+    if (ocrCleaned) {
+      return ocrCleaned;
+    }
+  }
+
+  if (/quota|limit:\s*0|429/i.test(errMsg)) {
     throw new Error(
-      payload?.error || `Không đọc được tệp "${file.name}" qua Gemini API.`
+      `API Gemini hiện báo hết hạn mức cho dự án này (limit: 0). Hãy kiểm tra hạn mức hoặc bật thanh toán cho Project gắn với GEMINI_API_KEY tại Google AI Studio (aistudio.google.com), hoặc tải ảnh chụp từng trang để OCR tự động.`
     );
   }
 
-  const cleaned = cleanExtractedLines(payload?.text || "");
-  if (!cleaned) {
-    throw new Error(
-      `Gemini không tìm thấy nội dung chữ rõ nét trong tệp "${file.name}".`
-    );
-  }
-  return cleaned;
+  throw new Error(errMsg);
 }
 
 async function extractTextFromUploadedFile(

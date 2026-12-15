@@ -1,29 +1,28 @@
-{
-  "name": "van-ban-hanh-chinh-ai",
-  "version": "1.0.0",
-  "private": true,
-  "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
-  },
-  "dependencies": {
-    "@google/genai": "latest",
-    "@supabase/ssr": "^0.5.2",
-    "@supabase/supabase-js": "^2.47.10",
-    "lucide-react": "^0.468.0",
-    "next": "14.2.18",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@types/node": "^20",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.16",
-    "typescript": "^5"
-  }
-}
+const isDocx =
+      file.name.toLowerCase().endsWith(".docx") ||
+      file.type ===
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    if (isDocx) {
+      setAuditPdfAttachments([]);
+      try {
+        const mammoth = await import("mammoth");
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await mammoth.extractRawText({ arrayBuffer });
+        const cleaned = (result.value || "")
+          .replace(/\n{3,}/g, PARA_SEP)
+          .trim();
+        setAuditSourceText(cleaned);
+        if (!cleaned) {
+          setAuditReport(
+            "Tệp .docx không có nội dung văn bản thuần (có thể chỉ chứa ảnh/scan). Hãy lưu sang PDF để kiểm tra."
+          );
+        }
+      } catch {
+        setAuditReport(
+          "Không đọc được tệp .docx này. Hãy mở file trong Word và lưu sang PDF hoặc copy dán nội dung."
+        );
+      }
+      e.target.value = "";
+      return;
+    }

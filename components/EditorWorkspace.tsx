@@ -91,7 +91,7 @@ function isLikelyBinaryGarbageLine(line: string): boolean {
       /[A-Za-zÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠàáâãèéêìíòóôõùúăđĩũơƯĂẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼỀỀỂưăạảấầẩẫậắằẳẵặẹẻẽềềểỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪễệỉịọỏốồổỗộớờởỡợụủứừỬỮỰỲỴÝỶỸửữựỳỵýỷỹ0-9\s.,;:!?()\/\-–—"'“”‘’+%=&@#]/g
     ) || [];
   const ratio = allowedChars.length / trimmed.length;
-  if (ratio < 0.85) {
+  if (ratio < 0.8) {
     return true;
   }
 
@@ -111,7 +111,7 @@ function isLikelyBinaryGarbageLine(line: string): boolean {
       ) &&
       !/^[A-ZĐ][a-zà-ỹ]+$/.test(w)
   );
-  if (words.length >= 3 && longWeirdWords.length / words.length > 0.45) {
+  if (words.length >= 3 && longWeirdWords.length / words.length > 0.5) {
     return true;
   }
 
@@ -147,14 +147,22 @@ async function runOcrOnImageSource(
   return cleanExtractedLines(data.text || "");
 }
 
-function configurePdfWorker(pdfjsLib: {
-  GlobalWorkerOptions?: { workerSrc?: string };
-}): void {
-  if (!pdfjsLib.GlobalWorkerOptions) return;
-  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
+async function resolveWorkerUrl(): Promise<string> {
+  const localWorkerPath = "/pdf.worker.min.mjs";
+  const cdnFallback =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.worker.min.mjs";
+  if (typeof fetch === "undefined") {
+    return cdnFallback;
   }
+  try {
+    const res = await fetch(localWorkerPath, { method: "HEAD" });
+    if (res.ok) {
+      return localWorkerPath;
+    }
+  } catch {
+    // Dùng CDN dự phòng nếu chưa đặt file tại /public/pdf.worker.min.mjs
+  }
+  return cdnFallback;
 }
 
 async function extractTextFromPdfFile(
@@ -162,29 +170,84 @@ async function extractTextFromPdfFile(
   buffer: ArrayBuffer,
   onProgress?: (msg: string) => void
 ): Promise<string> {
-  onProgress?.(`Đang đọc nội dung PDF "${file.name}"...`);
-  try {
-    const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    configurePdfWorker(pdfjsLib);
+  onProgress?.(`Đang mở tệp PDF "${file.name}"...`);
 
-    const loadingTask = pdfjsLib.getDocument({
+  let pdfjsLib: {
+    GlobalWorkerOptions?: { workerSrc?: string };
+    getDocument: (params: {
+      data: Uint8Array;
+      useSystemFonts?: boolean;
+      disableWorker?: boolean;
+    }) => {
+      promise: Promise<{
+        numPages: number;
+        getPage: (p: number) => Promise<{
+          getTextContent: () => Promise<{
+            items: Array<{ str?: string; hasEOL?: boolean }>;
+          }>;
+          getViewport: (params: { scale: number }) => {
+            width: number;
+            height: number;
+          };
+          render: (params: {
+            canvasContext: CanvasRenderingContext2D;
+            viewport: { width: number; height: number };
+          }) => { promise: Promise<void> };
+        }>;
+      }>;
+    };
+  };
+
+  try {
+    pdfjsLib = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as typeof pdfjsLib;
+  } catch (err) {
+    throw new Error(
+      `Không tải được thư viện đọc PDF: ${
+        err instanceof Error ? err.message : "lỗi import pdfjs-dist"
+      }`
+    );
+  }
+
+  if (pdfjsLib.GlobalWorkerOptions) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = await resolveWorkerUrl();
+  }
+
+  let pdfDoc: Awaited<
+    ReturnType<ReturnType<typeof pdfjsLib.getDocument>["promise"]>
+  > | null = null;
+
+  try {
+    pdfDoc = await pdfjsLib.getDocument({
       data: new Uint8Array(buffer),
       useSystemFonts: true,
-    });
-    const pdfDoc = await loadingTask.promise;
-    const pageTexts: string[] = [];
-    const maxPages = Math.min(pdfDoc.numPages, 25);
+    }).promise;
+  } catch {
+    try {
+      pdfDoc = await pdfjsLib.getDocument({
+        data: new Uint8Array(buffer),
+        useSystemFonts: true,
+        disableWorker: true,
+      }).promise;
+    } catch (err) {
+      throw new Error(
+        `Không mở được cấu trúc PDF "${file.name}" (${
+          err instanceof Error ? err.message : "tệp có thể bị mã hóa hoặc hỏng cấu trúc"
+        }). Hãy thử xuất lại PDF hoặc chụp ảnh từng trang.`
+      );
+    }
+  }
 
-    for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
-      onProgress?.(`Đang trích xuất chữ trang PDF ${pageNum}/${maxPages}...`);
+  const maxPages = Math.min(pdfDoc.numPages, 20);
+  const extractedPages: string[] = [];
+  const scanPageIndices: number[] = [];
+
+  for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+    onProgress?.(`Đang đọc lớp chữ trang ${pageNum}/${maxPages}...`);
+    try {
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
-      const items = textContent.items as Array<{
-        str?: string;
-        hasEOL?: boolean;
-      }>;
       let pageLine = "";
-      for (const item of items) {
+      for (const item of textContent.items) {
         if (typeof item.str === "string") {
           pageLine += item.str;
           if (item.hasEOL) {
@@ -194,56 +257,55 @@ async function extractTextFromPdfFile(
           }
         }
       }
-      const cleanedPage = cleanExtractedLines(pageLine);
-      if (cleanedPage) {
-        pageTexts.push(cleanedPage);
+      const cleaned = cleanExtractedLines(pageLine);
+      if (cleaned.length >= 15) {
+        extractedPages.push(`[Trang ${pageNum}]${NL}${cleaned}`);
+      } else {
+        scanPageIndices.push(pageNum);
       }
+    } catch {
+      scanPageIndices.push(pageNum);
     }
+  }
 
-    const combinedText = pageTexts.join(PARA_SEP).trim();
-    if (combinedText.length >= 25) {
-      return combinedText;
-    }
+  if (extractedPages.length > 0 && scanPageIndices.length === 0) {
+    return extractedPages.join(PARA_SEP).trim();
+  }
 
-    if (typeof document !== "undefined" && pdfDoc.numPages >= 1) {
-      const ocrPages = Math.min(pdfDoc.numPages, 5);
-      const ocrChunks: string[] = [];
-      for (let p = 1; p <= ocrPages; p++) {
-        onProgress?.(`PDF dạng ảnh scan — đang OCR trang ${p}/${ocrPages}...`);
-        const pg = await pdfDoc.getPage(p);
-        const viewport = pg.getViewport({ scale: 2.2 });
+  if (typeof document !== "undefined" && scanPageIndices.length > 0) {
+    const pagesToOcr = scanPageIndices.slice(0, 6);
+    for (let i = 0; i < pagesToOcr.length; i++) {
+      const pNum = pagesToOcr[i];
+      onProgress?.(
+        `Trang ${pNum} là ảnh scan — đang render & OCR (${i + 1}/${pagesToOcr.length})...`
+      );
+      try {
+        const pg = await pdfDoc.getPage(pNum);
+        const viewport = pg.getViewport({ scale: 2.0 });
         const canvas = document.createElement("canvas");
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
         const ctx = canvas.getContext("2d");
         if (ctx) {
           await pg.render({ canvasContext: ctx, viewport }).promise;
           const ocrText = await runOcrOnImageSource(canvas, onProgress);
           if (ocrText) {
-            ocrChunks.push(ocrText);
+            extractedPages.push(`[Trang ${pNum} - OCR]${NL}${ocrText}`);
           }
         }
-      }
-      const mergedOcr = ocrChunks.join(PARA_SEP).trim();
-      if (mergedOcr) {
-        return mergedOcr;
+      } catch {
+        // Bỏ qua trang lỗi render để tiếp tục các trang khác
       }
     }
-  } catch {
-    // Thử OCR trực tiếp nếu pdfjs không mở được tệp
   }
 
-  try {
-    const ocrFallback = await runOcrOnImageSource(file, onProgress);
-    if (ocrFallback) {
-      return ocrFallback;
-    }
-  } catch {
-    // Bỏ qua nếu trình duyệt không hỗ trợ OCR trực tiếp cho PDF
+  const finalResult = extractedPages.join(PARA_SEP).trim();
+  if (finalResult) {
+    return finalResult;
   }
 
   throw new Error(
-    `Chưa đọc được nội dung chữ bên trong PDF "${file.name}" (có thể là ảnh scan mờ hoặc font mã hóa riêng). Hãy tải ảnh chụp rõ nét từng trang hoặc dán trực tiếp nội dung văn bản căn cứ vào ô bên dưới.`
+    `Tệp "${file.name}" (${pdfDoc.numPages} trang) không có lớp văn bản và OCR không nhận diện được chữ rõ nét. Hãy tải ảnh chụp rõ từng trang (.jpg/.png) hoặc dán nội dung vào ô bên dưới.`
   );
 }
 
@@ -510,7 +572,12 @@ export default function EditorWorkspace({
       ? cleanContext
           .split(/\r?\n/)
           .map((l) => l.trim())
-          .filter((l) => l && !l.startsWith("[Tài liệu:"))
+          .filter(
+            (l) =>
+              l &&
+              !l.startsWith("[Tài liệu:") &&
+              !/^\[Trang \d+/.test(l)
+          )
       : [];
 
     if (contentLines.length === 0) {

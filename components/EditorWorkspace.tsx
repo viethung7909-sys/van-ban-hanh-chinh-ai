@@ -195,19 +195,27 @@ async function extractTextFromPdfFile(
     }
 
     if (typeof document !== "undefined" && pdfDoc.numPages >= 1) {
-      onProgress?.("PDF dạng ảnh scan — đang chạy OCR nhận diện chữ...");
-      const firstPage = await pdfDoc.getPage(1);
-      const viewport = firstPage.getViewport({ scale: 1.8 });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        await firstPage.render({ canvasContext: ctx, viewport }).promise;
-        const ocrText = await runOcrOnImageSource(canvas, onProgress);
-        if (ocrText) {
-          return ocrText;
+      const ocrPages = Math.min(pdfDoc.numPages, 5);
+      const ocrChunks: string[] = [];
+      for (let p = 1; p <= ocrPages; p++) {
+        onProgress?.(`PDF dạng ảnh scan — đang OCR trang ${p}/${ocrPages}...`);
+        const pg = await pdfDoc.getPage(p);
+        const viewport = pg.getViewport({ scale: 2.2 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          await pg.render({ canvasContext: ctx, viewport }).promise;
+          const ocrText = await runOcrOnImageSource(canvas, onProgress);
+          if (ocrText) {
+            ocrChunks.push(ocrText);
+          }
         }
+      }
+      const mergedOcr = ocrChunks.join(PARA_SEP).trim();
+      if (mergedOcr) {
+        return mergedOcr;
       }
     }
   } catch {
@@ -224,7 +232,7 @@ async function extractTextFromPdfFile(
   }
 
   throw new Error(
-    `Không trích xuất được chữ rõ ràng từ PDF "${file.name}". Hãy thử ảnh chụp rõ nét hoặc dán nội dung văn bản.`
+    `Không trích xuất được chữ rõ ràng từ PDF "${file.name}". Bạn vẫn có thể bấm "Tạo BÁO CÁO từ căn cứ" để dựng khung báo cáo theo tên tệp/đề cương.`
   );
 }
 
@@ -484,38 +492,91 @@ export default function EditorWorkspace({
   const buildFromReferenceText = (
     targetDoc: DocTypeOption,
     contextText: string,
-    targetSysId: SystemId
+    targetSysId: SystemId,
+    fileNames: string[] = uploadedFileNames
   ) => {
     const cleanContext = cleanExtractedLines(contextText);
-    if (!cleanContext) return;
     const lines = cleanContext
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith("[Tài liệu:"));
+      ? cleanContext
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l && !l.startsWith("[Tài liệu:"))
+      : [];
 
-    const firstLine = lines[0] || targetDoc.defaultSubject;
-    setSubject(
+    const inferredFromFile = fileNames
+      .map((fn) =>
+        fn
+          .replace(/\.[a-z0-9]+$/i, "")
+          .replace(/^CV\s*\d+\s*[-–—]\s*/i, "")
+          .replace(/[_-]+/g, " ")
+          .trim()
+      )
+      .filter(Boolean)
+      .join("; ");
+
+    const rawTopic =
+      lines[0] || inferredFromFile || targetDoc.defaultSubject;
+
+    const normalizedTopic =
       targetSysId === "dang" && targetDoc.code === "CV"
-        ? firstLine.toLowerCase().startsWith("về việc")
-          ? firstLine
-          : `về việc ${firstLine.charAt(0).toLowerCase()}${firstLine.slice(1)}`
-        : firstLine
-    );
+        ? rawTopic.toLowerCase().startsWith("về việc")
+          ? rawTopic
+          : `về việc ${rawTopic.charAt(0).toLowerCase()}${rawTopic.slice(1)}`
+        : /^báo cáo\b/i.test(rawTopic)
+        ? rawTopic
+        : targetDoc.code === "BC"
+        ? `Báo cáo về ${rawTopic.charAt(0).toLowerCase()}${rawTopic.slice(1)}`
+        : rawTopic;
 
-    const drafted = [
-      `Thực hiện nội dung tài liệu căn cứ đã gửi, cơ quan/đơn vị dự thảo ${targetDoc.name} với các nội dung trọng tâm sau:`,
-      "I. TÌNH HÌNH VÀ KẾT QUẢ TRIỂN KHAI",
-      ...lines.slice(0, 6).map((l, idx) => `${idx + 1}. ${l}`),
-      "II. TỒN TẠI, HẠN CHẾ VÀ GIẢI PHÁP THỜI GIAN TỚI",
-      "1. Tiếp tục rà soát, đôn đốc triển khai đồng bộ, bảo đảm tiến độ và đúng quy định.",
-      "2. Đề nghị các đơn vị, bộ phận liên quan phối hợp thực hiện nghiêm túc./.",
-    ];
+    setSubject(normalizedTopic);
+
+    const refSummary =
+      fileNames.length > 0
+        ? `tài liệu căn cứ (${fileNames.join(", ")})`
+        : "đề cương và tài liệu căn cứ đã cung cấp";
+
+    const detailBullets =
+      lines.length > 0
+        ? lines.slice(0, 8).map((l, idx) => `   + Nội dung ${idx + 1}: ${l}`)
+        : [
+            `   + Triển khai các nhiệm vụ trọng tâm theo ${refSummary}, bảo đảm bám sát chủ trương, quy định và tiến độ đề ra.`,
+            "   + Rà soát số liệu, đánh giá mức độ hoàn thành từng chỉ tiêu, nhiệm vụ được giao trên địa bàn/đơn vị.",
+          ];
+
+    const isReportLike =
+      targetDoc.code === "BC" || targetDoc.name.toUpperCase().includes("BÁO CÁO");
+
+    const drafted = isReportLike
+      ? [
+          `Thực hiện ${refSummary} về "${rawTopic}", cơ quan/đơn vị báo cáo kết quả triển khai và đánh giá tình hình như sau:`,
+          "I. TÌNH HÌNH TRIỂN KHAI VÀ BỐI CẢNH THỰC HIỆN",
+          "1. Công tác quán triệt, chỉ đạo và tổ chức thực hiện: Cơ quan/đơn vị đã kịp thời phổ biến, phân công nhiệm vụ cụ thể cho từng bộ phận/địa bàn, gắn trách nhiệm người đứng đầu với tiến độ và chất lượng thực hiện.",
+          ...detailBullets.slice(0, 4),
+          "II. KẾT QUẢ THỰC HIỆN NHIỆM VỤ TRỌNG TÂM",
+          "1. Kết quả đạt được: Các nhiệm vụ trọng tâm cơ bản được triển khai đúng kế hoạch; tỷ lệ giải quyết hồ sơ/công việc đạt yêu cầu; công tác phối hợp giữa các bộ phận, đơn vị có chuyển biến tích cực.",
+          ...detailBullets.slice(4),
+          "2. Đánh giá chung: Những kết quả đạt được góp phần quan trọng thúc đẩy hoàn thành nhiệm vụ chính trị, phát triển kinh tế - xã hội và giữ vững kỷ cương, nền nếp công vụ.",
+          "III. TỒN TẠI, HẠN CHẾ, KHÓ KHĂN VÀ NGUYÊN NHÂN",
+          "1. Tồn tại, hạn chế và khó khăn, vướng mắc: Một số nội dung triển khai còn chậm hoặc chưa đồng bộ; công tác tổng hợp số liệu, phối hợp ở một số khâu còn lúng túng; nguồn lực/điều kiện cơ sở vật chất chưa đáp ứng đầy đủ yêu cầu.",
+          "2. Nguyên nhân: Nguyên nhân khách quan do quy định/hướng dẫn hoặc biến động thực tế; nguyên nhân chủ quan do việc đôn đốc, kiểm tra ở một số đầu mối chưa thường xuyên.",
+          "IV. PHƯƠNG HƯỚNG, NHIỆM VỤ TRỌNG TÂM VÀ KIẾN NGHỊ, ĐỀ XUẤT",
+          "1. Phương hướng, nhiệm vụ thời gian tới: Tập trung khắc phục dứt điểm các tồn tại, hạn chế; đẩy nhanh tiến độ các nhiệm vụ còn lại; tăng cường kiểm tra, giám sát và nâng cao chất lượng tham mưu, thực thi.",
+          "2. Kiến nghị, đề xuất: Đề nghị cấp trên/cơ quan có thẩm quyền xem xét, hướng dẫn tháo gỡ vướng mắc về cơ chế, kinh phí, hạ tầng và nguồn lực để tổ chức thực hiện hiệu quả./.",
+        ]
+      : [
+          `Thực hiện nội dung ${refSummary} về "${rawTopic}", cơ quan/đơn vị dự thảo ${targetDoc.name} với các nội dung trọng tâm sau:`,
+          "I. TÌNH HÌNH VÀ KẾT QUẢ TRIỂN KHAI",
+          ...detailBullets,
+          "II. TỒN TẠI, HẠN CHẾ VÀ GIẢI PHÁP THỜI GIAN TỚI",
+          "1. Tiếp tục rà soát, đôn đốc triển khai đồng bộ, bảo đảm tiến độ và đúng quy định.",
+          "2. Đề nghị các đơn vị, bộ phận liên quan phối hợp thực hiện nghiêm túc./.",
+        ];
 
     const joined = drafted.join(PARA_SEP);
     setOriginalSnapshot(joined);
     setBodyText(joined);
     setDocAutoNotice(
-      `Đã đọc và dựng ${targetDoc.name} theo tài liệu/hình chụp đã gửi lên.`
+      `Đã dựng ${targetDoc.name} hoàn chỉnh (${lines.length > 0 ? `${lines.length} dòng căn cứ` : `theo tên tệp: ${inferredFromFile || targetDoc.name}`}).`
     );
   };
 
@@ -530,8 +591,8 @@ export default function EditorWorkspace({
     setSubject(firstDoc.defaultSubject);
     setBasesText((firstDoc.defaultBases || []).join(NL));
 
-    if (referenceDocs.trim()) {
-      buildFromReferenceText(firstDoc, referenceDocs, newSys);
+    if (referenceDocs.trim() || uploadedFileNames.length > 0) {
+      buildFromReferenceText(firstDoc, referenceDocs, newSys, uploadedFileNames);
     } else {
       const defaultBody = (firstDoc.defaultBody || []).join(PARA_SEP);
       setOriginalSnapshot(defaultBody);
@@ -558,8 +619,8 @@ export default function EditorWorkspace({
       setDocNumber(formatDocNumberBySystem(systemId, found.code));
       setSubject(found.defaultSubject);
       setBasesText((found.defaultBases || []).join(NL));
-      if (referenceDocs.trim()) {
-        buildFromReferenceText(found, referenceDocs, systemId);
+      if (referenceDocs.trim() || uploadedFileNames.length > 0) {
+        buildFromReferenceText(found, referenceDocs, systemId, uploadedFileNames);
       } else {
         const nextBody = (found.defaultBody || []).join(PARA_SEP);
         setOriginalSnapshot(nextBody);
@@ -628,7 +689,7 @@ export default function EditorWorkspace({
           chunks.push(`[Tài liệu: ${f.name}]${NL}${text}`);
         } else {
           setDocAutoNotice(
-            `Tệp "${f.name}" không trích xuất được chữ rõ ràng.`
+            `Tệp "${f.name}" không trích xuất được chữ rõ ràng; bấm "Tạo ${currentDocType.name} từ căn cứ" để dựng khung theo tên tệp/đề cương.`
           );
         }
       } catch (err) {
@@ -645,9 +706,7 @@ export default function EditorWorkspace({
 
     setUploadedFileNames(mergedNames);
     setReferenceDocs(mergedContext);
-    if (mergedContext.trim()) {
-      buildFromReferenceText(currentDocType, mergedContext, systemId);
-    }
+    buildFromReferenceText(currentDocType, mergedContext, systemId, mergedNames);
     setIsReadingFile(false);
     e.target.value = "";
   };
@@ -1262,7 +1321,12 @@ export default function EditorWorkspace({
                 type="button"
                 disabled={isReadingFile}
                 onClick={() =>
-                  buildFromReferenceText(currentDocType, referenceDocs, systemId)
+                  buildFromReferenceText(
+                    currentDocType,
+                    referenceDocs,
+                    systemId,
+                    uploadedFileNames
+                  )
                 }
                 className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-60 transition"
               >

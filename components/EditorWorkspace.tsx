@@ -68,45 +68,74 @@ function formatDocNumberBySystem(sysId: SystemId, code: string): string {
   return sysId === "dang" ? `798-${code}/TU` : `125/${code}-VP`;
 }
 
+function isLikelyBinaryGarbageLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (
+    /^(%PDF-|%%EOF|\d+\s+\d+\s+obj|endobj|stream|endstream|xref|trailer)/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^\/(Type|Font|Page|Pages|Catalog|Resources|ProcSet|MediaBox|Contents|Filter|FlateDecode|StructTreeRoot|MarkInfo)\b/.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+
+  // Đếm ký tự nằm ngoài bảng chữ cái + số + dấu câu tiếng Việt thông dụng
+  const allowedChars =
+    trimmed.match(
+      /[A-Za-zÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠàáâãèéêìíòóôõùúăđĩũơƯĂẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼỀỀỂưăạảấầẩẫậắằẳẵặẹẻẽềềểỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪễệỉịọỏốồổỗộớờởỡợụủứừỬỮỰỲỴÝỶỸửữựỳỵýỷỹ0-9\s.,;:!?()\/\-–—"'“”‘’+%=&@#]/g
+    ) || [];
+  const ratio = allowedChars.length / trimmed.length;
+  if (ratio < 0.85) {
+    return true;
+  }
+
+  // Phát hiện chuỗi ký tự trộn chữ hoa/thường/ký hiệu bất thường kiểu dữ liệu nén
+  const weirdSymbols =
+    trimmed.match(/[¥§©®±×÷¿ØÞßæðøþÿˆˇ˜˘˙˚˛˝]/g) || [];
+  if (weirdSymbols.length >= 2) {
+    return true;
+  }
+
+  const words = trimmed.split(/\s+/);
+  const longWeirdWords = words.filter(
+    (w) =>
+      w.length >= 6 &&
+      /[A-ZĐ]/.test(w) &&
+      /[a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/.test(
+        w
+      ) &&
+      !/^[A-ZĐ][a-zà-ỹ]+$/.test(w)
+  );
+  if (words.length >= 3 && longWeirdWords.length / words.length > 0.45) {
+    return true;
+  }
+
+  return false;
+}
+
 function cleanExtractedLines(raw: string): string {
   return raw
     .replace(/\r\n/g, NL)
-    .replace(/[^\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF\r\n\t]/g, " ")
     .split(/\n/)
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
-    .filter((line) => {
-      if (!line) return false;
-      if (
-        /^(%PDF-|%%EOF|\d+\s+\d+\s+obj|endobj|stream|endstream|xref|trailer)/i.test(
-          line
-        )
-      ) {
-        return false;
-      }
-      if (
-        /^\/(Type|Font|Page|Pages|Catalog|Resources|ProcSet|MediaBox|Contents|Filter|FlateDecode)\b/.test(
-          line
-        )
-      ) {
-        return false;
-      }
-      const readableChars = (
-        line.match(
-          /[A-Za-zÀ-ỹ0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/g
-        ) || []
-      ).length;
-      return readableChars >= 3;
-    })
+    .filter((line) => !isLikelyBinaryGarbageLine(line))
     .join(NL)
     .replace(/\n{3,}/g, PARA_SEP)
     .trim();
 }
 
 async function runOcrOnImageSource(
-  source: File | Blob | string,
+  source: File | Blob | HTMLCanvasElement | string,
   onProgress?: (msg: string) => void
 ): Promise<string> {
-  onProgress?.("Đang nhận diện chữ (OCR) tiếng Việt trên tệp/hình chụp...");
+  onProgress?.("Đang nhận diện chữ (OCR) tiếng Việt...");
   const Tesseract = await import("tesseract.js");
   const { data } = await Tesseract.recognize(source, "vie+eng", {
     logger: (m) => {
@@ -125,50 +154,82 @@ async function extractTextFromPdfFile(
   buffer: ArrayBuffer,
   onProgress?: (msg: string) => void
 ): Promise<string> {
-  const latin1 = new TextDecoder("latin1").decode(buffer);
-  const textChunks: string[] = [];
+  onProgress?.(`Đang đọc tệp PDF "${file.name}"...`);
+  try {
+    const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    if (pdfjsLib.GlobalWorkerOptions) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "";
+    }
 
-  const parenMatches = latin1.match(/\((?:\\.|[^\\()])*\)\s*(?:Tj|TJ|')/g);
-  if (parenMatches && parenMatches.length > 0) {
-    for (const chunk of parenMatches) {
-      const innerMatch = chunk.match(/^\(([\s\S]*)\)\s*(?:Tj|TJ|')$/);
-      if (innerMatch && innerMatch[1]) {
-        const unescaped = innerMatch[1]
-          .replace(/\\\(/g, "(")
-          .replace(/\\\)/g, ")")
-          .replace(/\\\\/g, "\\")
-          .replace(/\\n/g, NL)
-          .replace(/\\r/g, " ");
-        textChunks.push(unescaped);
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buffer),
+      disableWorker: true,
+      useSystemFonts: true,
+    });
+    const pdfDoc = await loadingTask.promise;
+    const pageTexts: string[] = [];
+    const maxPages = Math.min(pdfDoc.numPages, 25);
+
+    for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+      onProgress?.(`Đang trích xuất nội dung trang PDF ${pageNum}/${maxPages}...`);
+      const page = await pdfDoc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const items = textContent.items as Array<{ str?: string; hasEOL?: boolean }>;
+      let pageLine = "";
+      for (const item of items) {
+        if (typeof item.str === "string") {
+          pageLine += item.str;
+          if (item.hasEOL) {
+            pageLine += NL;
+          } else if (!pageLine.endsWith(" ")) {
+            pageLine += " ";
+          }
+        }
+      }
+      const cleanedPage = cleanExtractedLines(pageLine);
+      if (cleanedPage) {
+        pageTexts.push(cleanedPage);
       }
     }
-  }
 
-  const directText = cleanExtractedLines(textChunks.join(" "));
-  const vietnameseCount = (
-    directText.match(
-      /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/g
-    ) || []
-  ).length;
-
-  if (directText.length < 40 || vietnameseCount < 5) {
-    try {
-      const ocrText = await runOcrOnImageSource(file, onProgress);
-      if (ocrText.length > directText.length) {
-        return ocrText;
-      }
-    } catch {
-      // Fallback sang kết quả trích xuất trực tiếp nếu trình duyệt không chạy được OCR cho PDF
+    const combinedText = pageTexts.join(PARA_SEP).trim();
+    if (combinedText.length >= 25) {
+      return combinedText;
     }
+
+    // Nếu PDF là bản scan / ảnh không có lớp text -> render trang đầu ra canvas rồi OCR
+    if (typeof document !== "undefined" && pdfDoc.numPages >= 1) {
+      onProgress?.("PDF dạng ảnh scan — đang chạy OCR nhận diện chữ...");
+      const firstPage = await pdfDoc.getPage(1);
+      const viewport = firstPage.getViewport({ scale: 1.8 });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        await firstPage.render({ canvasContext: ctx, viewport }).promise;
+        const ocrText = await runOcrOnImageSource(canvas, onProgress);
+        if (ocrText) {
+          return ocrText;
+        }
+      }
+    }
+  } catch {
+    // Thử OCR trực tiếp nếu pdfjs không mở được tệp
   }
 
-  if (!directText) {
-    throw new Error(
-      `Không đọc được nội dung văn bản từ PDF "${file.name}" (có thể do PDF khóa quyền hoặc ảnh scan).`
-    );
+  try {
+    const ocrFallback = await runOcrOnImageSource(file, onProgress);
+    if (ocrFallback) {
+      return ocrFallback;
+    }
+  } catch {
+    // Bỏ qua nếu trình duyệt không hỗ trợ OCR trực tiếp cho PDF
   }
 
-  return directText;
+  throw new Error(
+    `Không trích xuất được chữ rõ ràng từ PDF "${file.name}". Hãy thử ảnh chụp rõ nét hoặc dán nội dung văn bản.`
+  );
 }
 
 async function extractTextFromUploadedFile(
@@ -429,7 +490,7 @@ export default function EditorWorkspace({
     contextText: string,
     targetSysId: SystemId
   ) => {
-    const cleanContext = contextText.trim();
+    const cleanContext = cleanExtractedLines(contextText);
     if (!cleanContext) return;
     const lines = cleanContext
       .split(/\r?\n/)

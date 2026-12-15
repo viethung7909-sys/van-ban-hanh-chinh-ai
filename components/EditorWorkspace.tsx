@@ -83,7 +83,7 @@ async function extractViaGeminiApi(
   file: File,
   onProgress?: (msg: string) => void
 ): Promise<string> {
-  onProgress?.(`Đang dùng Gemini AI đọc & nhận diện chữ từ "${file.name}"...`);
+  onProgress?.(`Đang dùng AI đọc & nhận diện chữ từ "${file.name}"...`);
   const formData = new FormData();
   formData.append("file", file);
 
@@ -101,7 +101,7 @@ async function extractViaGeminiApi(
   }
 
   const errMsg =
-    payload?.error || `Không đọc được tệp "${file.name}" qua Gemini API.`;
+    payload?.error || `Không đọc được tệp "${file.name}" qua AI.`;
   const isImage =
     (file.type || "").startsWith("image/") ||
     /\.(png|jpe?g|webp|bmp|gif|tif?f)$/i.test(file.name);
@@ -121,9 +121,15 @@ async function extractViaGeminiApi(
     }
   }
 
+  if (payload?.highDemand || /high demand|503|overloaded/i.test(errMsg)) {
+    throw new Error(
+      `Máy chủ AI hiện đang quá tải tạm thời khi đọc tệp "${file.name}". Hãy bấm tải lại tệp sau vài giây hoặc chụp ảnh các trang chính của văn bản để đọc nhanh và ổn định hơn.`
+    );
+  }
+
   if (/quota|limit:\s*0|429/i.test(errMsg)) {
     throw new Error(
-      `API Gemini hiện báo hết hạn mức cho dự án này (limit: 0). Hãy kiểm tra hạn mức hoặc bật thanh toán cho Project gắn với GEMINI_API_KEY tại Google AI Studio (aistudio.google.com), hoặc tải ảnh chụp từng trang để OCR tự động.`
+      `API hiện báo hết hạn mức cho dự án này (limit: 0). Hãy kiểm tra hạn mức hoặc bật thanh toán cho Project gắn với GEMINI_API_KEY tại Google AI Studio (aistudio.google.com), hoặc tải ảnh chụp từng trang để OCR tự động.`
     );
   }
 
@@ -877,7 +883,7 @@ export default function EditorWorkspace({
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>
-              {localOnlyMode ? "Xử lý tại máy" : "Đọc PDF/Ảnh bằng Gemini AI"}
+              {localOnlyMode ? "Xử lý tại máy" : "Đọc PDF/Ảnh bằng AI"}
             </span>
           </button>
 
@@ -960,7 +966,7 @@ export default function EditorWorkspace({
         </div>
 
         <div className="text-[11px] text-slate-600">
-          Hỗ trợ đọc trực tiếp PDF văn bản, PDF scan, ảnh chụp và tệp Word (.docx) qua Gemini AI.
+          Hỗ trợ đọc trực tiếp PDF văn bản, PDF scan, ảnh chụp và tệp Word (.docx).
         </div>
       </div>
 

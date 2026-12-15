@@ -16,8 +16,26 @@ import {
   Trash2,
   SearchCheck,
   ArrowRightCircle,
+  BookOpen,
+  UserCheck,
+  LogIn,
 } from "lucide-react";
 import { SYSTEMS, SystemId } from "@/lib/docTemplates";
+
+export interface LegalUpdateItem {
+  id?: string;
+  title?: string;
+  code?: string;
+  summary?: string;
+  effective_date?: string;
+  system_type?: string;
+}
+
+export interface EditorWorkspaceProps {
+  legalUpdates?: LegalUpdateItem[];
+  userEmail?: string | null;
+  onOpenAuth?: () => void;
+}
 
 interface DocTypeOption {
   id: string;
@@ -74,7 +92,11 @@ function normalizeVietnameseDocText(text: string, isParty: boolean): string {
   return out;
 }
 
-export default function EditorWorkspace() {
+export default function EditorWorkspace({
+  legalUpdates = [],
+  userEmail = null,
+  onOpenAuth,
+}: EditorWorkspaceProps) {
   const [systemId, setSystemId] = useState<SystemId>("hanh-chinh");
   const currentSystem = SYSTEMS[systemId];
   const isPartySystem = systemId === "dang";
@@ -115,7 +137,9 @@ export default function EditorWorkspace() {
   const [docNumber, setDocNumber] = useState(
     formatDocNumberBySystem("hanh-chinh", currentDocType.code)
   );
-  const [locationDate, setLocationDate] = useState("Hà Nội, ngày 08 tháng 12 năm 2026");
+  const [locationDate, setLocationDate] = useState(
+    "Hà Nội, ngày 08 tháng 12 năm 2026"
+  );
   const [subject, setSubject] = useState(currentDocType.defaultSubject);
   const [basesText, setBasesText] = useState(
     (currentDocType.defaultBases || []).join(NL)
@@ -133,9 +157,9 @@ export default function EditorWorkspace() {
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
   const [docAutoNotice, setDocAutoNotice] = useState<string | null>(null);
 
-  const [activeRightTab, setActiveRightTab] = useState<"audit" | "polish" | "check">(
-    "audit"
-  );
+  const [activeRightTab, setActiveRightTab] = useState<
+    "audit" | "polish" | "check" | "legal"
+  >("audit");
   const [polishNote, setPolishNote] = useState("");
 
   const [auditSourceText, setAuditSourceText] = useState("");
@@ -203,7 +227,9 @@ export default function EditorWorkspace() {
     } else {
       setLocationDate("Hà Nội, ngày 08 tháng 12 năm 2026");
       setSignerAuth(`KT. GIÁM ĐỐC${NL}PHÓ GIÁM ĐỐC`);
-      setRecipients(`- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`);
+      setRecipients(
+        `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
+      );
     }
   };
 
@@ -371,7 +397,17 @@ export default function EditorWorkspace() {
       normalized = `${normalized}${PARA_SEP}Ghi chú áp dụng: ${polishNote.trim()}`;
     }
     setBodyText(normalized);
-    setDocAutoNotice("Đã chuẩn hóa văn phong và định dạng đoạn văn trên trang A4.");
+    setDocAutoNotice(
+      "Đã chuẩn hóa văn phong và định dạng đoạn văn trên trang A4."
+    );
+  };
+
+  const handleInsertLegalUpdate = (item: LegalUpdateItem) => {
+    const label = [item.code, item.title].filter(Boolean).join(" - ");
+    if (!label) return;
+    const line = `Căn cứ ${label}${item.summary ? ` (${item.summary})` : ""};`;
+    setBasesText((prev) => (prev.trim() ? `${prev.trim()}${NL}${line}` : line));
+    setDocAutoNotice(`Đã thêm căn cứ pháp lý: ${label}`);
   };
 
   const complianceChecks = useMemo(() => {
@@ -560,7 +596,25 @@ export default function EditorWorkspace() {
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {userEmail ? (
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-800">
+              <UserCheck className="h-3.5 w-3.5" />
+              <span>{userEmail}</span>
+            </span>
+          ) : (
+            onOpenAuth && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Đăng nhập</span>
+              </button>
+            )
+          )}
+
           <button
             type="button"
             onClick={handleExportWord}
@@ -965,7 +1019,7 @@ export default function EditorWorkspace() {
 
         <div className="xl:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50 text-[11px] font-bold">
+            <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-50 text-[10.5px] font-bold">
               <button
                 type="button"
                 onClick={() => setActiveRightTab("audit")}
@@ -1001,6 +1055,18 @@ export default function EditorWorkspace() {
               >
                 <FileCheck2 className="h-3.5 w-3.5" />
                 <span>Thể thức</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRightTab("legal")}
+                className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition ${
+                  activeRightTab === "legal"
+                    ? "border-brand-700 text-brand-700 bg-white"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>VB ({legalUpdates.length})</span>
               </button>
             </div>
 
@@ -1077,8 +1143,8 @@ export default function EditorWorkspace() {
             {activeRightTab === "polish" && (
               <div className="p-4 space-y-3">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Chuẩn hóa khoảng cách dấu câu, ngắt đoạn và ký hiệu thể thức theo{" "}
-                  <strong>{currentSystem.regulation}</strong>.
+                  Chuẩn hóa khoảng cách dấu câu, ngắt đoạn và ký hiệu thể thức
+                  theo <strong>{currentSystem.regulation}</strong>.
                 </p>
                 <textarea
                   rows={3}
@@ -1120,6 +1186,43 @@ export default function EditorWorkspace() {
                     <span>{chk.text}</span>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {activeRightTab === "legal" && (
+              <div className="p-4 space-y-2.5 max-h-[360px] overflow-y-auto">
+                <div className="text-xs font-bold text-slate-800">
+                  Văn bản cập nhật ({legalUpdates.length})
+                </div>
+                {legalUpdates.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    Chưa có mục văn bản pháp luật cập nhật nào được truyền vào.
+                  </p>
+                ) : (
+                  legalUpdates.map((item, idx) => (
+                    <div
+                      key={item.id || idx}
+                      className="rounded-xl border border-slate-200 p-2.5 space-y-1.5 text-xs"
+                    >
+                      <div className="font-bold text-slate-800">
+                        {[item.code, item.title].filter(Boolean).join(" - ") ||
+                          "Văn bản cập nhật"}
+                      </div>
+                      {item.summary && (
+                        <div className="text-[11px] text-slate-600">
+                          {item.summary}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleInsertLegalUpdate(item)}
+                        className="rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition"
+                      >
+                        + Chèn làm căn cứ
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </div>

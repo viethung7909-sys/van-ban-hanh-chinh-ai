@@ -1231,3 +1231,30 @@ export default function EditorWorkspace({
     </div>
   );
 }
+async function extractTextFromUploadedFile(file: File): Promise<string> {
+  const lower = file.name.toLowerCase();
+  const buffer = await file.arrayBuffer();
+  const firstBytes = new Uint8Array(buffer.slice(0, 2));
+  const isZipDocx =
+    lower.endsWith(".docx") ||
+    (firstBytes[0] === 0x50 && firstBytes[1] === 0x4b);
+
+  if (isZipDocx) {
+    const mammoth = await import("mammoth");
+    const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+    return (result.value || "").replace(/\n{3,}/g, PARA_SEP).trim();
+  }
+
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  const rawText = decoder.decode(buffer);
+  const cleaned = rawText
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, NL)
+    .replace(/[^\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF\r\n\t]/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, PARA_SEP)
+    .trim();
+
+  return cleaned;
+}

@@ -147,18 +147,11 @@ async function runOcrOnImageSource(
   return cleanExtractedLines(data.text || "");
 }
 
-async function configurePdfWorker(pdfjsLib: {
+function configurePdfWorker(pdfjsLib: {
   GlobalWorkerOptions?: { workerSrc?: string };
-}): Promise<void> {
+}): void {
   if (!pdfjsLib.GlobalWorkerOptions) return;
-  if (pdfjsLib.GlobalWorkerOptions.workerSrc) return;
-  try {
-    const workerUrl = new URL(
-      "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
-      import.meta.url
-    ).toString();
-    pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
-  } catch {
+  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
     pdfjsLib.GlobalWorkerOptions.workerSrc =
       "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
   }
@@ -172,7 +165,7 @@ async function extractTextFromPdfFile(
   onProgress?.(`Đang đọc nội dung PDF "${file.name}"...`);
   try {
     const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    await configurePdfWorker(pdfjsLib);
+    configurePdfWorker(pdfjsLib);
 
     const loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(buffer),

@@ -153,20 +153,18 @@ async function configurePdfWorker(pdfjsLib: {
   if (!pdfjsLib.GlobalWorkerOptions) return;
   if (pdfjsLib.GlobalWorkerOptions.workerSrc) return;
   try {
-    const workerModule = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
-    const workerCode =
-      typeof workerModule === "string"
-        ? workerModule
-        : (workerModule as { default?: string }).default;
-    if (
-      typeof workerCode === "string" &&
-      typeof Blob !== "undefined" &&
-      typeof URL !== "undefined"
-    ) {
-      const blob = new Blob([workerCode], { type: "application/javascript" });
-      pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
-      return;
-    }
+    const workerUrl = new URL(
+      "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
+      import.meta.url
+    ).toString();
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+    return;
+  } catch {
+    // Fallback nếu môi trường không phân giải được import.meta.url cho worker
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
+}
   } catch {
     // Fallback sang CDN nếu import worker cục bộ không trả về mã nguồn
   }

@@ -152,7 +152,7 @@ async function extractTextFromPdfFile(
   buffer: ArrayBuffer,
   onProgress?: (msg: string) => void
 ): Promise<string> {
-  onProgress?.(`Đang đọc tệp PDF "${file.name}"...`);
+  onProgress?.(`Đang đọc nội dung PDF "${file.name}"...`);
   try {
     const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
     if (pdfjsLib.GlobalWorkerOptions) {
@@ -168,10 +168,13 @@ async function extractTextFromPdfFile(
     const maxPages = Math.min(pdfDoc.numPages, 25);
 
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
-      onProgress?.(`Đang trích xuất nội dung trang PDF ${pageNum}/${maxPages}...`);
+      onProgress?.(`Đang trích xuất chữ trang PDF ${pageNum}/${maxPages}...`);
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
-      const items = textContent.items as Array<{ str?: string; hasEOL?: boolean }>;
+      const items = textContent.items as Array<{
+        str?: string;
+        hasEOL?: boolean;
+      }>;
       let pageLine = "";
       for (const item of items) {
         if (typeof item.str === "string") {
@@ -232,7 +235,7 @@ async function extractTextFromPdfFile(
   }
 
   throw new Error(
-    `Không trích xuất được chữ rõ ràng từ PDF "${file.name}". Bạn vẫn có thể bấm "Tạo BÁO CÁO từ căn cứ" để dựng khung báo cáo theo tên tệp/đề cương.`
+    `Chưa đọc được nội dung chữ bên trong PDF "${file.name}" (có thể là ảnh scan mờ hoặc font mã hóa riêng). Hãy tải ảnh chụp rõ nét từng trang hoặc dán trực tiếp nội dung văn bản căn cứ vào ô bên dưới.`
   );
 }
 
@@ -492,91 +495,67 @@ export default function EditorWorkspace({
   const buildFromReferenceText = (
     targetDoc: DocTypeOption,
     contextText: string,
-    targetSysId: SystemId,
-    fileNames: string[] = uploadedFileNames
+    targetSysId: SystemId
   ) => {
     const cleanContext = cleanExtractedLines(contextText);
-    const lines = cleanContext
+    const contentLines = cleanContext
       ? cleanContext
           .split(/\r?\n/)
           .map((l) => l.trim())
           .filter((l) => l && !l.startsWith("[Tài liệu:"))
       : [];
 
-    const inferredFromFile = fileNames
-      .map((fn) =>
-        fn
-          .replace(/\.[a-z0-9]+$/i, "")
-          .replace(/^CV\s*\d+\s*[-–—]\s*/i, "")
-          .replace(/[_-]+/g, " ")
-          .trim()
-      )
-      .filter(Boolean)
-      .join("; ");
+    if (contentLines.length === 0) {
+      setDocAutoNotice(
+        `Chưa có nội dung văn bản căn cứ để phân tích. Hãy dán nội dung công văn/chỉ đạo vào ô "3. Đề cương & Căn cứ" hoặc tải tệp/ảnh chụp rõ chữ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
+      );
+      return;
+    }
 
-    const rawTopic =
-      lines[0] || inferredFromFile || targetDoc.defaultSubject;
-
-    const normalizedTopic =
+    const extractedSubject = contentLines[0];
+    setSubject(
       targetSysId === "dang" && targetDoc.code === "CV"
-        ? rawTopic.toLowerCase().startsWith("về việc")
-          ? rawTopic
-          : `về việc ${rawTopic.charAt(0).toLowerCase()}${rawTopic.slice(1)}`
-        : /^báo cáo\b/i.test(rawTopic)
-        ? rawTopic
+        ? extractedSubject.toLowerCase().startsWith("về việc")
+          ? extractedSubject
+          : `về việc ${extractedSubject.charAt(0).toLowerCase()}${extractedSubject.slice(1)}`
+        : /^báo cáo\b/i.test(extractedSubject)
+        ? extractedSubject
         : targetDoc.code === "BC"
-        ? `Báo cáo về ${rawTopic.charAt(0).toLowerCase()}${rawTopic.slice(1)}`
-        : rawTopic;
+        ? `Báo cáo kết quả thực hiện: ${extractedSubject}`
+        : extractedSubject
+    );
 
-    setSubject(normalizedTopic);
-
-    const refSummary =
-      fileNames.length > 0
-        ? `tài liệu căn cứ (${fileNames.join(", ")})`
-        : "đề cương và tài liệu căn cứ đã cung cấp";
-
-    const detailBullets =
-      lines.length > 0
-        ? lines.slice(0, 8).map((l, idx) => `   + Nội dung ${idx + 1}: ${l}`)
-        : [
-            `   + Triển khai các nhiệm vụ trọng tâm theo ${refSummary}, bảo đảm bám sát chủ trương, quy định và tiến độ đề ra.`,
-            "   + Rà soát số liệu, đánh giá mức độ hoàn thành từng chỉ tiêu, nhiệm vụ được giao trên địa bàn/đơn vị.",
-          ];
+    const actionItems = contentLines.map((line, idx) => {
+      const cleanItem = line.replace(/^[-+*•\d.)]+\s*/, "").trim();
+      return `${idx + 1}. Về nội dung "${cleanItem}": Căn cứ yêu cầu đặt ra, đơn vị đã rà soát hiện trạng, tổ chức triển khai theo đúng thẩm quyền và tiến độ; đối chiếu kết quả thực hiện, vướng mắc phát sinh và đề xuất phương án xử lý cụ thể.`;
+    });
 
     const isReportLike =
       targetDoc.code === "BC" || targetDoc.name.toUpperCase().includes("BÁO CÁO");
 
     const drafted = isReportLike
       ? [
-          `Thực hiện ${refSummary} về "${rawTopic}", cơ quan/đơn vị báo cáo kết quả triển khai và đánh giá tình hình như sau:`,
-          "I. TÌNH HÌNH TRIỂN KHAI VÀ BỐI CẢNH THỰC HIỆN",
-          "1. Công tác quán triệt, chỉ đạo và tổ chức thực hiện: Cơ quan/đơn vị đã kịp thời phổ biến, phân công nhiệm vụ cụ thể cho từng bộ phận/địa bàn, gắn trách nhiệm người đứng đầu với tiến độ và chất lượng thực hiện.",
-          ...detailBullets.slice(0, 4),
-          "II. KẾT QUẢ THỰC HIỆN NHIỆM VỤ TRỌNG TÂM",
-          "1. Kết quả đạt được: Các nhiệm vụ trọng tâm cơ bản được triển khai đúng kế hoạch; tỷ lệ giải quyết hồ sơ/công việc đạt yêu cầu; công tác phối hợp giữa các bộ phận, đơn vị có chuyển biến tích cực.",
-          ...detailBullets.slice(4),
-          "2. Đánh giá chung: Những kết quả đạt được góp phần quan trọng thúc đẩy hoàn thành nhiệm vụ chính trị, phát triển kinh tế - xã hội và giữ vững kỷ cương, nền nếp công vụ.",
-          "III. TỒN TẠI, HẠN CHẾ, KHÓ KHĂN VÀ NGUYÊN NHÂN",
-          "1. Tồn tại, hạn chế và khó khăn, vướng mắc: Một số nội dung triển khai còn chậm hoặc chưa đồng bộ; công tác tổng hợp số liệu, phối hợp ở một số khâu còn lúng túng; nguồn lực/điều kiện cơ sở vật chất chưa đáp ứng đầy đủ yêu cầu.",
-          "2. Nguyên nhân: Nguyên nhân khách quan do quy định/hướng dẫn hoặc biến động thực tế; nguyên nhân chủ quan do việc đôn đốc, kiểm tra ở một số đầu mối chưa thường xuyên.",
-          "IV. PHƯƠNG HƯỚNG, NHIỆM VỤ TRỌNG TÂM VÀ KIẾN NGHỊ, ĐỀ XUẤT",
-          "1. Phương hướng, nhiệm vụ thời gian tới: Tập trung khắc phục dứt điểm các tồn tại, hạn chế; đẩy nhanh tiến độ các nhiệm vụ còn lại; tăng cường kiểm tra, giám sát và nâng cao chất lượng tham mưu, thực thi.",
-          "2. Kiến nghị, đề xuất: Đề nghị cấp trên/cơ quan có thẩm quyền xem xét, hướng dẫn tháo gỡ vướng mắc về cơ chế, kinh phí, hạ tầng và nguồn lực để tổ chức thực hiện hiệu quả./.",
+          `Căn cứ nội dung văn bản/đề cương đã tiếp nhận, cơ quan/đơn vị báo cáo chi tiết từng nội dung thực hiện như sau:`,
+          "I. TÌNH HÌNH TRIỂN KHAI VÀ NỘI DUNG CĂN CỨ",
+          ...actionItems.slice(0, Math.max(1, Math.ceil(actionItems.length / 2))),
+          "II. KẾT QUẢ THỰC HIỆN, TỒN TẠI VÀ ĐỀ XUẤT XỬ LÝ",
+          ...actionItems.slice(Math.max(1, Math.ceil(actionItems.length / 2))),
+          "III. KIẾN NGHỊ, ĐỀ XUẤT VÀ TỔ CHỨC THỰC HIỆN",
+          "Đề nghị cơ quan/đơn vị chủ trì, phối hợp xem xét cho ý kiến chỉ đạo đối với các nội dung trên để triển khai thống nhất, đúng quy định./.",
         ]
       : [
-          `Thực hiện nội dung ${refSummary} về "${rawTopic}", cơ quan/đơn vị dự thảo ${targetDoc.name} với các nội dung trọng tâm sau:`,
-          "I. TÌNH HÌNH VÀ KẾT QUẢ TRIỂN KHAI",
-          ...detailBullets,
-          "II. TỒN TẠI, HẠN CHẾ VÀ GIẢI PHÁP THỜI GIAN TỚI",
-          "1. Tiếp tục rà soát, đôn đốc triển khai đồng bộ, bảo đảm tiến độ và đúng quy định.",
-          "2. Đề nghị các đơn vị, bộ phận liên quan phối hợp thực hiện nghiêm túc./.",
+          `Căn cứ nội dung văn bản/đề cương đã tiếp nhận, cơ quan/đơn vị dự thảo ${targetDoc.name} cụ thể theo từng yêu cầu sau:`,
+          "I. NỘI DUNG TRIỂN KHAI THEO VĂN BẢN CĂN CỨ",
+          ...actionItems,
+          "II. TỔ CHỨC THỰC HIỆN",
+          "Các bộ phận, cá nhân liên quan căn cứ nội dung trên tổ chức thực hiện nghiêm túc, báo cáo tiến độ và kết quả đúng thời hạn./.",
         ];
 
     const joined = drafted.join(PARA_SEP);
     setOriginalSnapshot(joined);
     setBodyText(joined);
     setDocAutoNotice(
-      `Đã dựng ${targetDoc.name} hoàn chỉnh (${lines.length > 0 ? `${lines.length} dòng căn cứ` : `theo tên tệp: ${inferredFromFile || targetDoc.name}`}).`
+      `Đã đọc ${contentLines.length} dòng nội dung căn cứ và dựng ${targetDoc.name} bám sát nội dung văn bản.`
     );
   };
 
@@ -591,8 +570,8 @@ export default function EditorWorkspace({
     setSubject(firstDoc.defaultSubject);
     setBasesText((firstDoc.defaultBases || []).join(NL));
 
-    if (referenceDocs.trim() || uploadedFileNames.length > 0) {
-      buildFromReferenceText(firstDoc, referenceDocs, newSys, uploadedFileNames);
+    if (cleanExtractedLines(referenceDocs).length > 0) {
+      buildFromReferenceText(firstDoc, referenceDocs, newSys);
     } else {
       const defaultBody = (firstDoc.defaultBody || []).join(PARA_SEP);
       setOriginalSnapshot(defaultBody);
@@ -619,8 +598,8 @@ export default function EditorWorkspace({
       setDocNumber(formatDocNumberBySystem(systemId, found.code));
       setSubject(found.defaultSubject);
       setBasesText((found.defaultBases || []).join(NL));
-      if (referenceDocs.trim() || uploadedFileNames.length > 0) {
-        buildFromReferenceText(found, referenceDocs, systemId, uploadedFileNames);
+      if (cleanExtractedLines(referenceDocs).length > 0) {
+        buildFromReferenceText(found, referenceDocs, systemId);
       } else {
         const nextBody = (found.defaultBody || []).join(PARA_SEP);
         setOriginalSnapshot(nextBody);
@@ -689,7 +668,7 @@ export default function EditorWorkspace({
           chunks.push(`[Tài liệu: ${f.name}]${NL}${text}`);
         } else {
           setDocAutoNotice(
-            `Tệp "${f.name}" không trích xuất được chữ rõ ràng; bấm "Tạo ${currentDocType.name} từ căn cứ" để dựng khung theo tên tệp/đề cương.`
+            `Không đọc được chữ bên trong tệp "${f.name}". Hãy dán nội dung văn bản căn cứ vào ô bên dưới hoặc tải ảnh chụp rõ nét.`
           );
         }
       } catch (err) {
@@ -706,7 +685,9 @@ export default function EditorWorkspace({
 
     setUploadedFileNames(mergedNames);
     setReferenceDocs(mergedContext);
-    buildFromReferenceText(currentDocType, mergedContext, systemId, mergedNames);
+    if (cleanExtractedLines(mergedContext).length > 0) {
+      buildFromReferenceText(currentDocType, mergedContext, systemId);
+    }
     setIsReadingFile(false);
     e.target.value = "";
   };
@@ -1309,10 +1290,10 @@ export default function EditorWorkspace({
             )}
 
             <textarea
-              rows={4}
+              rows={5}
               value={referenceDocs}
               onChange={(e) => setReferenceDocs(e.target.value)}
-              placeholder="Tải tệp .doc, .docx, .pdf, hình chụp (.jpg/.png) hoặc dán đề cương căn cứ..."
+              placeholder="Dán nội dung văn bản căn cứ / yêu cầu báo cáo hoặc tải tệp .docx, .txt, ảnh chụp rõ chữ..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
             />
 
@@ -1321,12 +1302,7 @@ export default function EditorWorkspace({
                 type="button"
                 disabled={isReadingFile}
                 onClick={() =>
-                  buildFromReferenceText(
-                    currentDocType,
-                    referenceDocs,
-                    systemId,
-                    uploadedFileNames
-                  )
+                  buildFromReferenceText(currentDocType, referenceDocs, systemId)
                 }
                 className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-60 transition"
               >
@@ -1350,7 +1326,7 @@ export default function EditorWorkspace({
             </div>
 
             {docAutoNotice && (
-              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-[11px] text-emerald-800">
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 leading-relaxed">
                 {docAutoNotice}
               </div>
             )}

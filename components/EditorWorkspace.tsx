@@ -61,35 +61,163 @@ interface DetectedIssue {
 
 const NL = String.fromCharCode(10);
 const PARA_SEP = NL + NL;
+const ACCEPTED_FILE_TYPES =
+  ".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.txt,.md,.html,.csv";
 
 function formatDocNumberBySystem(sysId: SystemId, code: string): string {
   return sysId === "dang" ? `798-${code}/TU` : `125/${code}-VP`;
 }
 
-async function extractTextFromUploadedFile(file: File): Promise<string> {
+function cleanExtractedLines(raw: string): string {
+  return raw
+    .replace(/\r\n/g, NL)
+    .replace(/[^\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF\r\n\t]/g, " ")
+    .split(/\n/)
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter((line) => {
+      if (!line) return false;
+      if (/^(%PDF-|%%EOF|\d+\s+\d+\s+obj|endobj|stream|endstream|xref|trailer)/i.test(line)) {
+        return false;
+      }
+      if (/^\/(Type|Font|Page|Pages|Catalog|Resources|ProcSet|MediaBox|Contents|Filter|FlateDecode)\b/.test(line)) {
+        return false;
+      }
+      const readableChars = (
+        line.match(/[A-Za-zÀ-ỹ0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/g) || []
+      ).length;
+      return readableChars >= 3;
+    })
+    .join(NL)
+    .replace(/\n{3,}/g, PARA_SEP)
+    .trim();
+}
+
+async function runOcrOnImageSource(
+  source: File | Blob | string,
+  onProgress?: (msg: string) => void
+): Promise<string> {
+  onProgress?.("Đang nhận diện chữ (OCR) tiếng Việt trên tệp/hình chụp...");
+  const Tesseract = await import("tesseract.js");
+  const { data } = await Tesseract.recognize(source, "vie+eng", {
+    logger: (m) => {
+      if (m.status === "recognizing text" && typeof m.progress === "number") {
+        onProgress?.(
+          `Đang nhận diện chữ (OCR): ${Math.round(m.progress * 100)}%...`
+        );
+      }
+    },
+  });
+  return cleanExtractedLines(data.text || "");
+}
+
+async function extractTextFromPdfFile(
+  file: File,
+  buffer: ArrayBuffer,
+  onProgress?: (msg: string) => void
+): Promise<string> {
+  const latin1 = new TextDecoder("latin1").decode(buffer);
+  const textChunks: string[] = [];
+
+  // Trích xuất chuỗi trong ngoặc đơn (...) của các toán tử hiển thị chữ trong PDF
+  const parenMatches = latin1.match(/\((?:\\.|[^\\()])*\)\s*(?:Tj|TJ|')/g);
+  if (parenMatches && parenMatches.length > 0) {
+    for (const chunk of parenMatches) {
+      const innerMatch = chunk.match(/^\((.*)\)\s*(?:Tj|TJ|')$/s);
+      if (innerMatch && innerMatch[1]) {
+        const unescaped = innerMatch[1]
+          .replace(/\\\(/g, "(")
+          .replace(/\\\)/g, ")")
+          .replace(/\\\\/g, "\\")
+          .replace(/\\n/g, NL)
+          .replace(/\\r/g, " ");
+        textChunks.push(unescaped);
+      }
+    }
+  }
+
+  const directText = cleanExtractedLines(textChunks.join(" "));
+  const vietnameseCount = (
+    directText.match(
+      /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/g
+    ) || []
+  ).length;
+
+  // Nếu PDF bị mã hóa/nén/ký số hoặc là bản scan không có lớp chữ rõ ràng -> chạy OCR
+  if (directText.length < 40 || vietnameseCount < 5) {
+    try {
+      const ocrText = await runOcrOnImageSource(file, onProgress);
+      if (ocrText.length > directText.length) {
+        return ocrText;
+      }
+    } catch {
+      // Fallback sang kết quả trích xuất trực tiếp nếu trình duyệt không chạy được OCR cho PDF
+    }
+  }
+
+  if (!directText) {
+    throw new Error(
+      `Không đọc được nội dung văn bản từ PDF "${file.name}" (có thể do PDF khóa quyền hoặc ảnh scan).`
+    );
+  }
+
+  return directText;
+}
+
+async function extractTextFromUploadedFile(
+  file: File,
+  onProgress?: (msg: string) => void
+): Promise<string> {
   const lower = file.name.toLowerCase();
+  const mime = (file.type || "").toLowerCase();
   const buffer = await file.arrayBuffer();
-  const firstBytes = new Uint8Array(buffer.slice(0, 2));
+  const firstBytes = new Uint8Array(buffer.slice(0, 4));
+
   const isZipDocx =
     lower.endsWith(".docx") ||
     (firstBytes[0] === 0x50 && firstBytes[1] === 0x4b);
 
   if (isZipDocx) {
+    onProgress?.(`Đang đọc tệp Word "${file.name}"...`);
     const mammoth = await import("mammoth");
     const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-    return (result.value || "").replace(/\n{3,}/g, PARA_SEP).trim();
+    return cleanExtractedLines(result.value || "");
   }
 
+  const isPdf =
+    lower.endsWith(".pdf") ||
+    mime === "application/pdf" ||
+    (firstBytes[0] === 0x25 &&
+      firstBytes[1] === 0x50 &&
+      firstBytes[2] === 0x44 &&
+      firstBytes[3] === 0x46);
+
+  if (isPdf) {
+    return extractTextFromPdfFile(file, buffer, onProgress);
+  }
+
+  const isImage =
+    mime.startsWith("image/") ||
+    /\.(png|jpe?g|webp|bmp|gif|tif?f)$/.test(lower);
+
+  if (isImage) {
+    return runOcrOnImageSource(file, onProgress);
+  }
+
+  onProgress?.(`Đang đọc tệp "${file.name}"...`);
   const decoder = new TextDecoder("utf-8", { fatal: false });
   const rawText = decoder.decode(buffer);
-  return rawText
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<[^>]+>/g, NL)
-    .replace(/[^\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF\r\n\t]/g, " ")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\n{3,}/g, PARA_SEP)
-    .trim();
+  const cleaned = cleanExtractedLines(
+    rawText
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<[^>]+>/g, NL)
+  );
+
+  if (!cleaned && (lower.endsWith(".doc") || mime.includes("msword"))) {
+    return runOcrOnImageSource(file, onProgress);
+  }
+
+  return cleaned;
 }
 
 function analyzeAndNormalizeText(
@@ -263,7 +391,6 @@ export default function EditorWorkspace({
     `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
   );
 
-  // Chế độ xem như trong clip: "highlight" (Bản gốc - tô lỗi), "clean" (Sau chuẩn hóa), "compare" (Đặt cạnh nhau)
   const [canvasViewMode, setCanvasViewMode] = useState<
     "highlight" | "clean" | "compare"
   >("clean");
@@ -272,6 +399,7 @@ export default function EditorWorkspace({
   const [referenceDocs, setReferenceDocs] = useState("");
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
   const [docAutoNotice, setDocAutoNotice] = useState<string | null>(null);
+  const [isReadingFile, setIsReadingFile] = useState(false);
 
   const [activeRightTab, setActiveRightTab] = useState<
     "audit" | "polish" | "check" | "legal"
@@ -322,7 +450,7 @@ export default function EditorWorkspace({
     setOriginalSnapshot(joined);
     setBodyText(joined);
     setDocAutoNotice(
-      `Đã chuẩn hóa và dựng ${targetDoc.name} theo tài liệu đã gửi lên.`
+      `Đã đọc và dựng ${targetDoc.name} theo tài liệu/hình chụp đã gửi lên.`
     );
   };
 
@@ -420,6 +548,7 @@ export default function EditorWorkspace({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    setIsReadingFile(true);
     const names: string[] = [];
     const chunks: string[] = [];
 
@@ -427,12 +556,20 @@ export default function EditorWorkspace({
       const f = files[i];
       names.push(f.name);
       try {
-        const text = await extractTextFromUploadedFile(f);
+        const text = await extractTextFromUploadedFile(f, (msg) =>
+          setDocAutoNotice(msg)
+        );
         if (text) {
           chunks.push(`[Tài liệu: ${f.name}]${NL}${text}`);
+        } else {
+          setDocAutoNotice(
+            `Tệp "${f.name}" không trích xuất được chữ rõ ràng.`
+          );
         }
-      } catch {
-        setDocAutoNotice(`Không đọc được tệp "${f.name}".`);
+      } catch (err) {
+        setDocAutoNotice(
+          err instanceof Error ? err.message : `Không đọc được tệp "${f.name}".`
+        );
       }
     }
 
@@ -446,6 +583,7 @@ export default function EditorWorkspace({
     if (mergedContext.trim()) {
       buildFromReferenceText(currentDocType, mergedContext, systemId);
     }
+    setIsReadingFile(false);
     e.target.value = "";
   };
 
@@ -458,20 +596,28 @@ export default function EditorWorkspace({
     setAuditFileName(file.name);
     setAuditReport(null);
     setAuditFixedText(null);
+    setIsReadingFile(true);
 
     try {
-      const extracted = await extractTextFromUploadedFile(file);
+      const extracted = await extractTextFromUploadedFile(file, (msg) =>
+        setDocAutoNotice(msg)
+      );
       setAuditSourceText(extracted);
       if (!extracted) {
         setAuditReport(
-          "Tệp không có nội dung văn bản thuần (có thể là ảnh scan). Hãy dán nội dung văn bản vào ô bên dưới."
+          "Không nhận diện được chữ từ tệp này. Hãy thử ảnh chụp rõ nét hơn hoặc dán nội dung vào ô bên dưới."
         );
+      } else {
+        setDocAutoNotice(`Đã đọc xong tệp "${file.name}" để kiểm tra lỗi.`);
       }
-    } catch {
+    } catch (err) {
       setAuditReport(
-        "Không đọc được tệp này. Hãy mở tệp và sao chép nội dung dán trực tiếp vào ô kiểm tra."
+        err instanceof Error
+          ? err.message
+          : "Không đọc được tệp này. Hãy mở tệp và sao chép nội dung dán trực tiếp vào ô kiểm tra."
       );
     }
+    setIsReadingFile(false);
     e.target.value = "";
   };
 
@@ -482,7 +628,7 @@ export default function EditorWorkspace({
 
     if (!rawContent.trim()) {
       setAuditReport(
-        "Vui lòng tải tệp .doc / .docx / .txt lên hoặc dán nội dung văn bản cần kiểm tra lỗi."
+        "Vui lòng tải tệp .doc / .docx / .pdf / ảnh chụp / .txt lên hoặc dán nội dung văn bản cần kiểm tra lỗi."
       );
       setAuditFixedText(null);
       return;
@@ -490,7 +636,8 @@ export default function EditorWorkspace({
 
     const res = analyzeAndNormalizeText(rawContent, isPartySystem);
     const findings = res.issues.map(
-      (it) => `- [${it.category}] ${it.reason} (${it.original} → ${it.suggestion})`
+      (it) =>
+        `- [${it.category}] ${it.reason} (${it.original} → ${it.suggestion})`
     );
     if (findings.length === 0) {
       findings.push("- Không phát hiện lỗi lớn; đã chuẩn hóa trình bày.");
@@ -502,7 +649,6 @@ export default function EditorWorkspace({
     setAuditFixedText(res.normalized);
   };
 
-  // Một nút chuẩn hóa thể thức & sửa lỗi chính tả (giữ bản gốc để đối chiếu)
   const handleOneClickNormalizeAndFix = () => {
     const base = bodyText.trim();
     if (!base) return;
@@ -547,7 +693,9 @@ export default function EditorWorkspace({
           : "Số và ký hiệu văn bản có dấu gạch chéo (/).",
       },
       {
-        ok: isPartySystem ? !recipients.includes("Lưu:") : recipients.includes("Lưu:"),
+        ok: isPartySystem
+          ? !recipients.includes("Lưu:")
+          : recipients.includes("Lưu:"),
         text: isPartySystem
           ? "Mục Nơi nhận văn bản Đảng không dùng dấu hai chấm sau 'Lưu'."
           : "Mục Nơi nhận có thành phần lưu văn thư (Lưu: VT...).",
@@ -689,7 +837,6 @@ export default function EditorWorkspace({
 
   return (
     <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-5">
-      {/* Thanh điều khiển hệ văn bản + 1 nút chuẩn hóa + bảo mật tại máy + xuất Word/PDF */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm mb-4">
         <div className="flex flex-wrap items-center gap-2">
           {(Object.keys(SYSTEMS) as SystemId[]).map((sysKey) => {
@@ -740,7 +887,9 @@ export default function EditorWorkspace({
             title="Xử lý trực tiếp trên trình duyệt máy của bạn, không gửi tài liệu nhạy cảm ra ngoài"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>{localOnlyMode ? "Xử lý tại máy (Bảo mật)" : "Chế độ chuẩn"}</span>
+            <span>
+              {localOnlyMode ? "Xử lý tại máy (Bảo mật)" : "Chế độ chuẩn"}
+            </span>
           </button>
 
           {userEmail ? (
@@ -780,7 +929,6 @@ export default function EditorWorkspace({
         </div>
       </div>
 
-      {/* Thanh đối chiếu như clip: Bản gốc - tô lỗi | Sau chuẩn hóa | Đặt cạnh nhau */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100/90 px-3.5 py-2 rounded-xl border border-slate-200 mb-5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-bold text-slate-700 mr-1">Chế độ đối chiếu:</span>
@@ -1011,11 +1159,12 @@ export default function EditorWorkspace({
               </h3>
               <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200 transition">
                 <Upload className="h-3 w-3 text-brand-700" />
-                <span>Tải tệp</span>
+                <span>{isReadingFile ? "Đang đọc..." : "Tải tệp / Ảnh"}</span>
                 <input
                   type="file"
                   multiple
-                  accept=".docx,.doc,.txt,.md,.html,.csv"
+                  disabled={isReadingFile}
+                  accept={ACCEPTED_FILE_TYPES}
                   onChange={handleUploadReferenceFiles}
                   className="hidden"
                 />
@@ -1039,17 +1188,18 @@ export default function EditorWorkspace({
               rows={4}
               value={referenceDocs}
               onChange={(e) => setReferenceDocs(e.target.value)}
-              placeholder="Dán nội dung từ ChatGPT/Gemini, tải tệp .doc/.docx/.txt hoặc nhập đề cương căn cứ..."
+              placeholder="Tải tệp .doc, .docx, .pdf, hình chụp (.jpg/.png) hoặc dán đề cương căn cứ..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
             />
 
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
+                disabled={isReadingFile}
                 onClick={() =>
                   buildFromReferenceText(currentDocType, referenceDocs, systemId)
                 }
-                className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 transition"
+                className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-60 transition"
               >
                 Tạo {currentDocType.name} từ căn cứ
               </button>
@@ -1208,7 +1358,8 @@ export default function EditorWorkspace({
                       const hasFlag =
                         /\s+[,.;:!?]/.test(line) ||
                         /[ \t]{2,}/.test(line) ||
-                        (isPartySystem && (/\bTM\./.test(line) || /Lưu:/.test(line)));
+                        (isPartySystem &&
+                          (/\bTM\./.test(line) || /Lưu:/.test(line)));
                       return (
                         <p
                           key={idx}
@@ -1317,10 +1468,11 @@ export default function EditorWorkspace({
                   </span>
                   <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-red-50 border border-brand-200 px-2.5 py-1 text-[11px] font-bold text-brand-700 hover:bg-red-100 transition">
                     <Upload className="h-3 w-3" />
-                    <span>Up tệp .doc/.docx</span>
+                    <span>{isReadingFile ? "Đang đọc..." : "Up tệp / Ảnh"}</span>
                     <input
                       type="file"
-                      accept=".docx,.doc,.txt,.md,.html"
+                      disabled={isReadingFile}
+                      accept={ACCEPTED_FILE_TYPES}
                       onChange={handleUploadAuditFile}
                       className="hidden"
                     />
@@ -1337,15 +1489,16 @@ export default function EditorWorkspace({
                   rows={5}
                   value={auditSourceText}
                   onChange={(e) => setAuditSourceText(e.target.value)}
-                  placeholder="Nội dung tệp .doc / .docx sau khi đọc hoặc dán văn bản cần kiểm tra lỗi..."
+                  placeholder="Nội dung tệp .doc, .docx, .pdf, ảnh chụp sau khi đọc hoặc dán văn bản cần kiểm tra lỗi..."
                   className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
                 />
 
                 <div className="grid grid-cols-1 gap-2">
                   <button
                     type="button"
+                    disabled={isReadingFile}
                     onClick={() => handleRunAudit(false)}
-                    className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-brand-700 py-2 text-xs font-bold text-white hover:bg-brand-800 transition"
+                    className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-brand-700 py-2 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-60 transition"
                   >
                     <SearchCheck className="h-3.5 w-3.5" />
                     <span>Kiểm tra &amp; Sửa lỗi văn bản tải lên</span>

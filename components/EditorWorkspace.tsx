@@ -68,222 +68,44 @@ function formatDocNumberBySystem(sysId: SystemId, code: string): string {
   return sysId === "dang" ? `798-${code}/TU` : `125/${code}-VP`;
 }
 
-function isLikelyBinaryGarbageLine(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed) return true;
-  if (
-    /^(%PDF-|%%EOF|\d+\s+\d+\s+obj|endobj|stream|endstream|xref|trailer)/i.test(
-      trimmed
-    )
-  ) {
-    return true;
-  }
-  if (
-    /^\/(Type|Font|Page|Pages|Catalog|Resources|ProcSet|MediaBox|Contents|Filter|FlateDecode|StructTreeRoot|MarkInfo)\b/.test(
-      trimmed
-    )
-  ) {
-    return true;
-  }
-
-  const allowedChars =
-    trimmed.match(
-      /[A-Za-zÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠàáâãèéêìíòóôõùúăđĩũơƯĂẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼỀỀỂưăạảấầẩẫậắằẳẵặẹẻẽềềểỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪễệỉịọỏốồổỗộớờởỡợụủứừỬỮỰỲỴÝỶỸửữựỳỵýỷỹ0-9\s.,;:!?()\/\-–—"'“”‘’+%=&@#]/g
-    ) || [];
-  const ratio = allowedChars.length / trimmed.length;
-  if (ratio < 0.8) {
-    return true;
-  }
-
-  const weirdSymbols =
-    trimmed.match(/[¥§©®±×÷¿ØÞßæðøþÿˆˇ˜˘˙˚˛˝]/g) || [];
-  if (weirdSymbols.length >= 2) {
-    return true;
-  }
-
-  const words = trimmed.split(/\s+/);
-  const longWeirdWords = words.filter(
-    (w) =>
-      w.length >= 6 &&
-      /[A-ZĐ]/.test(w) &&
-      /[a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/.test(
-        w
-      ) &&
-      !/^[A-ZĐ][a-zà-ỹ]+$/.test(w)
-  );
-  if (words.length >= 3 && longWeirdWords.length / words.length > 0.5) {
-    return true;
-  }
-
-  return false;
-}
-
 function cleanExtractedLines(raw: string): string {
   return raw
     .replace(/\r\n/g, NL)
     .split(/\n/)
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
-    .filter((line) => !isLikelyBinaryGarbageLine(line))
+    .filter((line) => line.length > 0)
     .join(NL)
     .replace(/\n{3,}/g, PARA_SEP)
     .trim();
 }
 
-async function runOcrOnImageSource(
-  source: File | Blob | HTMLCanvasElement | string,
-  onProgress?: (msg: string) => void
-): Promise<string> {
-  onProgress?.("Đang nhận diện chữ (OCR) tiếng Việt...");
-  const Tesseract = await import("tesseract.js");
-  const { data } = await Tesseract.recognize(source, "vie+eng", {
-    logger: (m) => {
-      if (m.status === "recognizing text" && typeof m.progress === "number") {
-        onProgress?.(
-          `Đang nhận diện chữ (OCR): ${Math.round(m.progress * 100)}%...`
-        );
-      }
-    },
-  });
-  return cleanExtractedLines(data.text || "");
-}
-
-async function resolveWorkerUrl(): Promise<string> {
-  const localWorkerPath = "/pdf.worker.min.mjs";
-  const cdnFallback =
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.8.69/pdf.worker.min.mjs";
-  if (typeof fetch === "undefined") {
-    return cdnFallback;
-  }
-  try {
-    const res = await fetch(localWorkerPath, { method: "HEAD" });
-    if (res.ok) {
-      return localWorkerPath;
-    }
-  } catch {
-    // Dùng CDN dự phòng nếu chưa đặt file tại /public/pdf.worker.min.mjs
-  }
-  return cdnFallback;
-}
-
-async function extractTextFromPdfFile(
+async function extractViaGeminiApi(
   file: File,
-  buffer: ArrayBuffer,
   onProgress?: (msg: string) => void
 ): Promise<string> {
-  onProgress?.(`Đang mở tệp PDF "${file.name}"...`);
+  onProgress?.(`Đang dùng Gemini AI đọc & nhận diện chữ từ "${file.name}"...`);
+  const formData = new FormData();
+  formData.append("file", file);
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let pdfjsLib: any;
-  try {
-    pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  } catch (err) {
+  const response = await fetch("/api/extract-document", {
+    method: "POST",
+    body: formData,
+  });
+
+  const payload = await response.json();
+  if (!response.ok) {
     throw new Error(
-      `Không tải được thư viện đọc PDF: ${
-        err instanceof Error ? err.message : "lỗi import pdfjs-dist"
-      }`
+      payload?.error || `Không đọc được tệp "${file.name}" qua Gemini API.`
     );
   }
 
-  if (pdfjsLib.GlobalWorkerOptions) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = await resolveWorkerUrl();
+  const cleaned = cleanExtractedLines(payload?.text || "");
+  if (!cleaned) {
+    throw new Error(
+      `Gemini không tìm thấy nội dung chữ rõ nét trong tệp "${file.name}".`
+    );
   }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let pdfDoc: any = null;
-
-  try {
-    pdfDoc = await pdfjsLib.getDocument({
-      data: new Uint8Array(buffer),
-      useSystemFonts: true,
-    }).promise;
-  } catch {
-    try {
-      pdfDoc = await pdfjsLib.getDocument({
-        data: new Uint8Array(buffer),
-        useSystemFonts: true,
-        disableWorker: true,
-      }).promise;
-    } catch (err) {
-      throw new Error(
-        `Không mở được cấu trúc PDF "${file.name}" (${
-          err instanceof Error
-            ? err.message
-            : "tệp có thể bị mã hóa hoặc hỏng cấu trúc"
-        }). Hãy thử xuất lại PDF hoặc chụp ảnh từng trang.`
-      );
-    }
-  }
-
-  const maxPages = Math.min(Number(pdfDoc.numPages || 1), 20);
-  const extractedPages: string[] = [];
-  const scanPageIndices: number[] = [];
-
-  for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
-    onProgress?.(`Đang đọc lớp chữ trang ${pageNum}/${maxPages}...`);
-    try {
-      const page = await pdfDoc.getPage(pageNum);
-      const textContent = await page.getTextContent();
-      let pageLine = "";
-      for (const item of textContent.items || []) {
-        if (item && typeof item.str === "string") {
-          pageLine += item.str;
-          if (item.hasEOL) {
-            pageLine += NL;
-          } else if (!pageLine.endsWith(" ")) {
-            pageLine += " ";
-          }
-        }
-      }
-      const cleaned = cleanExtractedLines(pageLine);
-      if (cleaned.length >= 15) {
-        extractedPages.push(`[Trang ${pageNum}]${NL}${cleaned}`);
-      } else {
-        scanPageIndices.push(pageNum);
-      }
-    } catch {
-      scanPageIndices.push(pageNum);
-    }
-  }
-
-  if (extractedPages.length > 0 && scanPageIndices.length === 0) {
-    return extractedPages.join(PARA_SEP).trim();
-  }
-
-  if (typeof document !== "undefined" && scanPageIndices.length > 0) {
-    const pagesToOcr = scanPageIndices.slice(0, 6);
-    for (let i = 0; i < pagesToOcr.length; i++) {
-      const pNum = pagesToOcr[i];
-      onProgress?.(
-        `Trang ${pNum} là ảnh scan — đang render & OCR (${i + 1}/${pagesToOcr.length})...`
-      );
-      try {
-        const pg = await pdfDoc.getPage(pNum);
-        const viewport = pg.getViewport({ scale: 2.0 });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.floor(viewport.width));
-        canvas.height = Math.max(1, Math.floor(viewport.height));
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          await pg.render({ canvasContext: ctx, viewport }).promise;
-          const ocrText = await runOcrOnImageSource(canvas, onProgress);
-          if (ocrText) {
-            extractedPages.push(`[Trang ${pNum} - OCR]${NL}${ocrText}`);
-          }
-        }
-      } catch {
-        // Bỏ qua trang lỗi render để tiếp tục các trang khác
-      }
-    }
-  }
-
-  const finalResult = extractedPages.join(PARA_SEP).trim();
-  if (finalResult) {
-    return finalResult;
-  }
-
-  throw new Error(
-    `Tệp "${file.name}" (${pdfDoc.numPages} trang) không có lớp văn bản và OCR không nhận diện được chữ rõ nét. Hãy tải ảnh chụp rõ từng trang (.jpg/.png) hoặc dán nội dung vào ô bên dưới.`
-  );
+  return cleaned;
 }
 
 async function extractTextFromUploadedFile(
@@ -303,7 +125,8 @@ async function extractTextFromUploadedFile(
     onProgress?.(`Đang đọc tệp Word "${file.name}"...`);
     const mammoth = await import("mammoth");
     const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-    return cleanExtractedLines(result.value || "");
+    const docxText = cleanExtractedLines(result.value || "");
+    if (docxText) return docxText;
   }
 
   const isPdf =
@@ -314,19 +137,15 @@ async function extractTextFromUploadedFile(
       firstBytes[2] === 0x44 &&
       firstBytes[3] === 0x46);
 
-  if (isPdf) {
-    return extractTextFromPdfFile(file, buffer, onProgress);
-  }
-
   const isImage =
     mime.startsWith("image/") ||
     /\.(png|jpe?g|webp|bmp|gif|tif?f)$/.test(lower);
 
-  if (isImage) {
-    return runOcrOnImageSource(file, onProgress);
+  if (isPdf || isImage) {
+    return extractViaGeminiApi(file, onProgress);
   }
 
-  onProgress?.(`Đang đọc tệp "${file.name}"...`);
+  onProgress?.(`Đang đọc tệp văn bản "${file.name}"...`);
   const decoder = new TextDecoder("utf-8", { fatal: false });
   const rawText = decoder.decode(buffer);
   const cleaned = cleanExtractedLines(
@@ -336,11 +155,11 @@ async function extractTextFromUploadedFile(
       .replace(/<[^>]+>/g, NL)
   );
 
-  if (!cleaned && (lower.endsWith(".doc") || mime.includes("msword"))) {
-    return runOcrOnImageSource(file, onProgress);
+  if (cleaned) {
+    return cleaned;
   }
 
-  return cleaned;
+  return extractViaGeminiApi(file, onProgress);
 }
 
 function analyzeAndNormalizeText(
@@ -517,7 +336,7 @@ export default function EditorWorkspace({
   const [canvasViewMode, setCanvasViewMode] = useState<
     "highlight" | "clean" | "compare"
   >("clean");
-  const [localOnlyMode, setLocalOnlyMode] = useState(true);
+  const [localOnlyMode, setLocalOnlyMode] = useState(false);
 
   const [referenceDocs, setReferenceDocs] = useState("");
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
@@ -719,9 +538,7 @@ export default function EditorWorkspace({
         if (text) {
           chunks.push(`[Tài liệu: ${f.name}]${NL}${text}`);
         } else {
-          setDocAutoNotice(
-            `Không đọc được chữ bên trong tệp "${f.name}". Hãy dán nội dung văn bản căn cứ vào ô bên dưới hoặc tải ảnh chụp rõ nét.`
-          );
+          setDocAutoNotice(`Không tìm thấy nội dung chữ trong tệp "${f.name}".`);
         }
       } catch (err) {
         setDocAutoNotice(
@@ -760,18 +577,12 @@ export default function EditorWorkspace({
         setDocAutoNotice(msg)
       );
       setAuditSourceText(extracted);
-      if (!extracted) {
-        setAuditReport(
-          "Không nhận diện được chữ từ tệp này. Hãy thử ảnh chụp rõ nét hơn hoặc dán nội dung vào ô bên dưới."
-        );
-      } else {
-        setDocAutoNotice(`Đã đọc xong tệp "${file.name}" để kiểm tra lỗi.`);
-      }
+      setDocAutoNotice(`Đã đọc xong tệp "${file.name}" để kiểm tra lỗi.`);
     } catch (err) {
       setAuditReport(
         err instanceof Error
           ? err.message
-          : "Không đọc được tệp này. Hãy mở tệp và sao chép nội dung dán trực tiếp vào ô kiểm tra."
+          : "Không đọc được tệp này. Hãy kiểm tra lại kết nối hoặc khóa GEMINI_API_KEY."
       );
     }
     setIsReadingFile(false);
@@ -1039,13 +850,12 @@ export default function EditorWorkspace({
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
               localOnlyMode
                 ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                : "bg-slate-50 border-slate-200 text-slate-600"
+                : "bg-blue-50 border-blue-200 text-blue-800"
             }`}
-            title="Xử lý trực tiếp trên trình duyệt máy của bạn, không gửi tài liệu nhạy cảm ra ngoài"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>
-              {localOnlyMode ? "Xử lý tại máy (Bảo mật)" : "Chế độ chuẩn"}
+              {localOnlyMode ? "Xử lý tại máy" : "Đọc PDF/Ảnh bằng Gemini AI"}
             </span>
           </button>
 
@@ -1128,9 +938,7 @@ export default function EditorWorkspace({
         </div>
 
         <div className="text-[11px] text-slate-600">
-          {localOnlyMode
-            ? "Tài liệu mật / giấy chụp được xử lý trực tiếp tại máy, không gửi ra ngoài."
-            : "Đang bật chế độ soạn thảo chuẩn."}
+          Hỗ trợ đọc trực tiếp PDF văn bản, PDF scan, ảnh chụp và tệp Word (.docx) qua Gemini AI.
         </div>
       </div>
 

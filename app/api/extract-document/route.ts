@@ -32,17 +32,27 @@ export async function POST(req: NextRequest) {
 
     const arrayBuffer = await file.arrayBuffer();
     const base64Data = Buffer.from(arrayBuffer).toString("base64");
+    const lowerName = file.name.toLowerCase();
     const mimeType =
-      file.type ||
-      (file.name.toLowerCase().endsWith(".pdf")
+      file.type && file.type !== "application/octet-stream"
+        ? file.type
+        : lowerName.endsWith(".pdf")
         ? "application/pdf"
-        : "image/jpeg");
+        : lowerName.endsWith(".png")
+        ? "image/png"
+        : lowerName.endsWith(".webp")
+        ? "image/webp"
+        : "image/jpeg";
 
     const prompt =
-      "Hãy trích xuất toàn bộ nội dung văn bản tiếng Việt có trong tệp này một cách chính xác, đầy đủ từng mục, giữ nguyên cấu trúc các đề mục, số hiệu, ngày tháng, nội dung và bảng biểu (chuyển bảng thành các dòng gạch đầu dòng rõ ràng). Chỉ trả về nội dung văn bản trích xuất, không thêm lời chào hay giải thích.";
+      "Hãy trích xuất toàn bộ nội dung văn bản tiếng Việt có trong tệp này một cách chính xác, đầy đủ từng trang, từng mục, số hiệu, căn cứ pháp lý, ngày tháng, nội dung và bảng biểu (trình bày từng dòng rõ ràng). Chỉ trả về phần nội dung văn bản đã trích xuất, không thêm lời chào hay nhận xét.";
 
-    const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash"];
-    let lastError = "Không kết nối được tới Gemini API.";
+    const modelsToTry = [
+      "gemini-3.8-flash",
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+    ];
+    let lastError = "Không trích xuất được nội dung từ Gemini API.";
 
     for (const modelName of modelsToTry) {
       const response = await fetch(

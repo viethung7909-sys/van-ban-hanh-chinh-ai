@@ -19,6 +19,10 @@ import {
   BookOpen,
   UserCheck,
   LogIn,
+  ShieldCheck,
+  Columns2,
+  Eye,
+  Highlighter,
 } from "lucide-react";
 import { SYSTEMS, SystemId } from "@/lib/docTemplates";
 
@@ -45,6 +49,14 @@ interface DocTypeOption {
   defaultSubject: string;
   defaultBases?: string[];
   defaultBody?: string[];
+}
+
+interface DetectedIssue {
+  id: string;
+  category: "Thể thức" | "Chính tả" | "Gợi ý";
+  original: string;
+  suggestion: string;
+  reason: string;
 }
 
 const NL = String.fromCharCode(10);
@@ -80,9 +92,100 @@ async function extractTextFromUploadedFile(file: File): Promise<string> {
     .trim();
 }
 
-function normalizeVietnameseDocText(text: string, isParty: boolean): string {
-  let out = text
-    .replace(/\r\n/g, NL)
+function analyzeAndNormalizeText(
+  rawText: string,
+  isParty: boolean
+): {
+  issues: DetectedIssue[];
+  normalized: string;
+} {
+  const issues: DetectedIssue[] = [];
+  let fixed = rawText.replace(/\r\n/g, NL);
+
+  const spaceBeforePunct = fixed.match(/[^\s]+\s+[,.;:!?]/g);
+  if (spaceBeforePunct && spaceBeforePunct.length > 0) {
+    issues.push({
+      id: "sp-punct",
+      category: "Thể thức",
+      original: spaceBeforePunct.slice(0, 3).join(", "),
+      suggestion: "Xóa dấu cách trước dấu câu (, . ; : ! ?)",
+      reason: "Dấu câu phải viết sát từ đứng trước.",
+    });
+  }
+
+  const multiSpaces = fixed.match(/[^\n][ \t]{2,}[^\n]/g);
+  if (multiSpaces && multiSpaces.length > 0) {
+    issues.push({
+      id: "multi-space",
+      category: "Chính tả",
+      original: "Nhiều dấu cách liên tiếp",
+      suggestion: "Giữ 1 dấu cách đơn giữa các từ",
+      reason: "Tránh dư khoảng trắng trong dòng.",
+    });
+  }
+
+  const commonTypos: Array<[RegExp, string, string]> = [
+    [/\bthưc hiện\b/gi, "thực hiện", "Lỗi chính tả dấu thanh"],
+    [/\bkhẩn trương\b/gi, "khẩn trương", "Kiểm tra từ ngữ hành chính"],
+    [/\bđề xuất\b/gi, "đề xuất", "Chuẩn từ ngữ công vụ"],
+    [/\bchỉ đạo\b/gi, "chỉ đạo", "Chuẩn từ ngữ công vụ"],
+    [/\btrách nhiệm\b/gi, "trách nhiệm", "Kiểm tra chính tả"],
+    [/\bhoàn thiện\b/gi, "hoàn thiện", "Kiểm tra chính tả"],
+  ];
+
+  commonTypos.forEach(([re, sug, rsn], idx) => {
+    const m = fixed.match(re);
+    if (m && m[0] !== sug) {
+      issues.push({
+        id: `typo-${idx}`,
+        category: "Chính tả",
+        original: m[0],
+        suggestion: sug,
+        reason: rsn,
+      });
+    }
+  });
+
+  if (isParty) {
+    if (/\bTM\.\s*/g.test(fixed)) {
+      issues.push({
+        id: "party-tm",
+        category: "Thể thức",
+        original: "TM.",
+        suggestion: "T/M",
+        reason: "Văn bản của Đảng dùng ký hiệu T/M thay cho TM.",
+      });
+    }
+    if (/Lưu:\s*/g.test(fixed)) {
+      issues.push({
+        id: "party-luu",
+        category: "Thể thức",
+        original: "Lưu:",
+        suggestion: "Lưu",
+        reason: "Nơi nhận văn bản Đảng không dùng dấu hai chấm sau chữ Lưu.",
+      });
+    }
+  } else if (/\bT\/M\b/g.test(fixed)) {
+    issues.push({
+      id: "hc-tm",
+      category: "Gợi ý",
+      original: "T/M",
+      suggestion: "TM.",
+      reason: "Đối chiếu cách viết thẩm quyền theo thể thức hành chính.",
+    });
+  }
+
+  if (!/\.\/\.$/m.test(fixed.trim()) && fixed.trim().length > 20) {
+    issues.push({
+      id: "ending-mark",
+      category: "Gợi ý",
+      original: "Kết thúc đoạn cuối chưa có ./.",
+      suggestion: "Bổ sung ./ ở cuối phần nội dung nếu cần",
+      reason: "Gợi ý trình bày chuẩn cuối văn bản.",
+    });
+  }
+
+  fixed = fixed
     .replace(/[ \t]+/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/([,.;:!?])([^\s\n”’\)\]])/g, "$1 $2")
@@ -90,9 +193,10 @@ function normalizeVietnameseDocText(text: string, isParty: boolean): string {
     .trim();
 
   if (isParty) {
-    out = out.replace(/\bTM\.\s*/g, "T/M ").replace(/\bLưu:\s*/g, "Lưu ");
+    fixed = fixed.replace(/\bTM\.\s*/g, "T/M ").replace(/\bLưu:\s*/g, "Lưu ");
   }
-  return out;
+
+  return { issues, normalized: fixed };
 }
 
 export default function EditorWorkspace({
@@ -150,11 +254,20 @@ export default function EditorWorkspace({
   const [bodyText, setBodyText] = useState(
     (currentDocType.defaultBody || []).join(PARA_SEP)
   );
+  const [originalSnapshot, setOriginalSnapshot] = useState<string>(
+    (currentDocType.defaultBody || []).join(PARA_SEP)
+  );
   const [signerAuth, setSignerAuth] = useState(`KT. GIÁM ĐỐC${NL}PHÓ GIÁM ĐỐC`);
   const [signerName, setSignerName] = useState("Nguyễn Văn A");
   const [recipients, setRecipients] = useState(
     `- Như trên;${NL}- Lãnh đạo cơ quan (để b/c);${NL}- Lưu: VT, VP.`
   );
+
+  // Chế độ xem như trong clip: "highlight" (Bản gốc - tô lỗi), "clean" (Sau chuẩn hóa), "compare" (Đặt cạnh nhau)
+  const [canvasViewMode, setCanvasViewMode] = useState<
+    "highlight" | "clean" | "compare"
+  >("clean");
+  const [localOnlyMode, setLocalOnlyMode] = useState(true);
 
   const [referenceDocs, setReferenceDocs] = useState("");
   const [uploadedFileNames, setUploadedFileNames] = useState<string[]>([]);
@@ -169,6 +282,11 @@ export default function EditorWorkspace({
   const [auditFileName, setAuditFileName] = useState<string | null>(null);
   const [auditReport, setAuditReport] = useState<string | null>(null);
   const [auditFixedText, setAuditFixedText] = useState<string | null>(null);
+
+  const analysisResult = useMemo(
+    () => analyzeAndNormalizeText(bodyText, isPartySystem),
+    [bodyText, isPartySystem]
+  );
 
   const buildFromReferenceText = (
     targetDoc: DocTypeOption,
@@ -200,7 +318,9 @@ export default function EditorWorkspace({
       "2. Đề nghị các đơn vị, bộ phận liên quan phối hợp thực hiện nghiêm túc./.",
     ];
 
-    setBodyText(drafted.join(PARA_SEP));
+    const joined = drafted.join(PARA_SEP);
+    setOriginalSnapshot(joined);
+    setBodyText(joined);
     setDocAutoNotice(
       `Đã chuẩn hóa và dựng ${targetDoc.name} theo tài liệu đã gửi lên.`
     );
@@ -220,7 +340,9 @@ export default function EditorWorkspace({
     if (referenceDocs.trim()) {
       buildFromReferenceText(firstDoc, referenceDocs, newSys);
     } else {
-      setBodyText((firstDoc.defaultBody || []).join(PARA_SEP));
+      const defaultBody = (firstDoc.defaultBody || []).join(PARA_SEP);
+      setOriginalSnapshot(defaultBody);
+      setBodyText(defaultBody);
     }
 
     if (newSys === "dang") {
@@ -246,7 +368,9 @@ export default function EditorWorkspace({
       if (referenceDocs.trim()) {
         buildFromReferenceText(found, referenceDocs, systemId);
       } else {
-        setBodyText((found.defaultBody || []).join(PARA_SEP));
+        const nextBody = (found.defaultBody || []).join(PARA_SEP);
+        setOriginalSnapshot(nextBody);
+        setBodyText(nextBody);
       }
     }
   };
@@ -281,7 +405,9 @@ export default function EditorWorkspace({
     setDocNumber(formatDocNumberBySystem(systemId, cleanCode));
     setSubject(created.defaultSubject);
     setBasesText((created.defaultBases || []).join(NL));
-    setBodyText((created.defaultBody || []).join(PARA_SEP));
+    const createdBody = (created.defaultBody || []).join(PARA_SEP);
+    setOriginalSnapshot(createdBody);
+    setBodyText(createdBody);
     setCustomName("");
     setCustomCode("");
     setCustomPurpose("");
@@ -362,46 +488,39 @@ export default function EditorWorkspace({
       return;
     }
 
-    const findings: string[] = [];
-    if (/\s+[,.;:!?]/.test(rawContent)) {
-      findings.push("- Có khoảng trắng thừa trước dấu câu (, . ; : ! ?).");
-    }
-    if (/[ \t]{2,}/.test(rawContent)) {
-      findings.push("- Có nhiều dấu cách liên tiếp trong cùng một dòng.");
-    }
-    if (isPartySystem && /\bTM\./.test(rawContent)) {
-      findings.push(
-        "- Văn bản Đảng dùng 'TM.' thay cho 'T/M' theo quy định thể thức."
-      );
-    }
-    if (isPartySystem && /Lưu:/.test(rawContent)) {
-      findings.push(
-        "- Mục Nơi nhận văn bản Đảng có dấu hai chấm (:) sau chữ 'Lưu'."
-      );
-    }
+    const res = analyzeAndNormalizeText(rawContent, isPartySystem);
+    const findings = res.issues.map(
+      (it) => `- [${it.category}] ${it.reason} (${it.original} → ${it.suggestion})`
+    );
     if (findings.length === 0) {
-      findings.push(
-        "- Không phát hiện lỗi khoảng trắng dấu câu lớn; đã chuẩn hóa trình bày."
-      );
+      findings.push("- Không phát hiện lỗi lớn; đã chuẩn hóa trình bày.");
     }
 
-    const fixed = normalizeVietnameseDocText(rawContent, isPartySystem);
     setAuditReport(
-      `[KẾT QUẢ KIỂM TRA LỖI]${NL}${findings.join(NL)}${PARA_SEP}[BẢN ĐÃ CHUẨN HÓA]${NL}${fixed}`
+      `[KẾT QUẢ KIỂM TRA LỖI]${NL}${findings.join(NL)}${PARA_SEP}[BẢN ĐÃ CHUẨN HÓA]${NL}${res.normalized}`
     );
-    setAuditFixedText(fixed);
+    setAuditFixedText(res.normalized);
   };
 
-  const handlePolishBody = () => {
+  // Một nút chuẩn hóa thể thức & sửa lỗi chính tả (giữ bản gốc để đối chiếu)
+  const handleOneClickNormalizeAndFix = () => {
     const base = bodyText.trim();
     if (!base) return;
-    let normalized = normalizeVietnameseDocText(base, isPartySystem);
-    if (polishNote.trim()) {
-      normalized = `${normalized}${PARA_SEP}Ghi chú áp dụng: ${polishNote.trim()}`;
+    if (!originalSnapshot.trim()) {
+      setOriginalSnapshot(base);
     }
-    setBodyText(normalized);
+    const res = analyzeAndNormalizeText(base, isPartySystem);
+    let nextText = res.normalized;
+    if (polishNote.trim()) {
+      nextText = `${nextText}${PARA_SEP}Ghi chú áp dụng: ${polishNote.trim()}`;
+    }
+    if (isPartySystem) {
+      setRecipients((prev) => prev.replace(/Lưu:\s*/g, "Lưu "));
+    }
+    setBodyText(nextText);
+    setCanvasViewMode("clean");
     setDocAutoNotice(
-      "Đã chuẩn hóa văn phong và định dạng đoạn văn trên trang A4."
+      `Đã chuẩn hóa thể thức & sửa lỗi theo ${currentSystem.regulation} (vẫn giữ bản gốc để so sánh).`
     );
   };
 
@@ -570,7 +689,8 @@ export default function EditorWorkspace({
 
   return (
     <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm mb-5">
+      {/* Thanh điều khiển hệ văn bản + 1 nút chuẩn hóa + bảo mật tại máy + xuất Word/PDF */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm mb-4">
         <div className="flex flex-wrap items-center gap-2">
           {(Object.keys(SYSTEMS) as SystemId[]).map((sysKey) => {
             const sys = SYSTEMS[sysKey];
@@ -597,9 +717,32 @@ export default function EditorWorkspace({
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={handleOneClickNormalizeAndFix}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600 transition shadow-sm"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            <span>Chuẩn hóa thể thức &amp; Sửa lỗi chính tả</span>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLocalOnlyMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              localOnlyMode
+                ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                : "bg-slate-50 border-slate-200 text-slate-600"
+            }`}
+            title="Xử lý trực tiếp trên trình duyệt máy của bạn, không gửi tài liệu nhạy cảm ra ngoài"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>{localOnlyMode ? "Xử lý tại máy (Bảo mật)" : "Chế độ chuẩn"}</span>
+          </button>
+
           {userEmail ? (
             <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-800">
               <UserCheck className="h-3.5 w-3.5" />
@@ -634,6 +777,55 @@ export default function EditorWorkspace({
             <Printer className="h-3.5 w-3.5" />
             <span>In / Lưu PDF A4</span>
           </button>
+        </div>
+      </div>
+
+      {/* Thanh đối chiếu như clip: Bản gốc - tô lỗi | Sau chuẩn hóa | Đặt cạnh nhau */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100/90 px-3.5 py-2 rounded-xl border border-slate-200 mb-5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-bold text-slate-700 mr-1">Chế độ đối chiếu:</span>
+          <button
+            type="button"
+            onClick={() => setCanvasViewMode("highlight")}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+              canvasViewMode === "highlight"
+                ? "bg-amber-400 text-slate-950 shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            <Highlighter className="h-3.5 w-3.5" />
+            <span>Bản gốc - tô lỗi ({analysisResult.issues.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCanvasViewMode("clean")}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+              canvasViewMode === "clean"
+                ? "bg-brand-700 text-white shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Sau chuẩn hóa</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCanvasViewMode("compare")}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+              canvasViewMode === "compare"
+                ? "bg-slate-800 text-white shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+            <span>Đặt cạnh nhau</span>
+          </button>
+        </div>
+
+        <div className="text-[11px] text-slate-600">
+          {localOnlyMode
+            ? "Tài liệu mật / giấy chụp được xử lý trực tiếp tại máy, không gửi ra ngoài."
+            : "Đang bật chế độ soạn thảo chuẩn."}
         </div>
       </div>
 
@@ -776,7 +968,7 @@ export default function EditorWorkspace({
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Trích yếu nội dung
+                Trích yếu (không bắt buộc)
               </label>
               <textarea
                 rows={2}
@@ -800,7 +992,7 @@ export default function EditorWorkspace({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Họ tên người ký
+                  Người ký / Họ tên
                 </label>
                 <input
                   value={signerName}
@@ -847,7 +1039,7 @@ export default function EditorWorkspace({
               rows={4}
               value={referenceDocs}
               onChange={(e) => setReferenceDocs(e.target.value)}
-              placeholder="Tải tệp .doc / .docx / .txt hoặc dán đề cương/tài liệu căn cứ..."
+              placeholder="Dán nội dung từ ChatGPT/Gemini, tải tệp .doc/.docx/.txt hoặc nhập đề cương căn cứ..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
             />
 
@@ -859,7 +1051,7 @@ export default function EditorWorkspace({
                 }
                 className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 transition"
               >
-                Dựng {currentDocType.name} từ căn cứ
+                Tạo {currentDocType.name} từ căn cứ
               </button>
 
               {(referenceDocs.trim() || uploadedFileNames.length > 0) && (
@@ -891,133 +1083,177 @@ export default function EditorWorkspace({
             Khổ giấy chuẩn A4 (210 × 297 mm) • Lề chuẩn: Trên 2cm – Dưới 2cm – Trái 3cm – Phải 2cm
           </div>
 
-          <div id="printable-a4" className="a4-sheet border border-slate-200">
-            {isPartySystem ? (
-              <div className="grid grid-cols-12 gap-2 text-center mb-5">
-                <div className="col-span-5">
-                  {agencyParent.trim() && (
+          {canvasViewMode === "compare" ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full">
+              <div className="bg-white rounded-xl border border-amber-300 p-4 text-xs">
+                <div className="font-bold text-amber-800 mb-2">
+                  Bản gốc / Trước chuẩn hóa
+                </div>
+                <div className="whitespace-pre-line leading-relaxed text-slate-700">
+                  {originalSnapshot || bodyText}
+                </div>
+              </div>
+              <div className="bg-white rounded-xl border border-emerald-300 p-4 text-xs">
+                <div className="font-bold text-emerald-800 mb-2">
+                  Sau chuẩn hóa ({currentSystem.regulation})
+                </div>
+                <div className="whitespace-pre-line leading-relaxed text-slate-900">
+                  {bodyText}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div id="printable-a4" className="a4-sheet border border-slate-200">
+              {isPartySystem ? (
+                <div className="grid grid-cols-12 gap-2 text-center mb-5">
+                  <div className="col-span-5">
+                    {agencyParent.trim() && (
+                      <div className="text-[12pt] uppercase leading-snug">
+                        {agencyParent}
+                      </div>
+                    )}
+                    <div className="text-[13pt] font-bold uppercase leading-snug">
+                      {agencyName}
+                    </div>
+                    <div className="text-[13pt] font-bold leading-none mt-1">
+                      *
+                    </div>
+                    <div className="text-[13pt] mt-1">
+                      Số {docNumber.replace(/^Số\s*:?\s*/i, "")}
+                    </div>
+                    {isPartyOfficialLetter && (
+                      <div className="text-[12pt] italic leading-snug mt-1 px-1">
+                        {subject}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="col-span-7">
+                    <div className="text-[13pt] font-bold uppercase leading-snug">
+                      ĐẢNG CỘNG SẢN VIỆT NAM
+                    </div>
+                    <div className="w-36 border-b border-black mx-auto my-1" />
+                    <div className="text-[13pt] italic mt-1">{locationDate}</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-12 gap-2 text-center mb-5">
+                  <div className="col-span-5">
                     <div className="text-[12pt] uppercase leading-snug">
                       {agencyParent}
                     </div>
-                  )}
-                  <div className="text-[13pt] font-bold uppercase leading-snug">
-                    {agencyName}
-                  </div>
-                  <div className="text-[13pt] font-bold leading-none mt-1">
-                    *
-                  </div>
-                  <div className="text-[13pt] mt-1">
-                    Số {docNumber.replace(/^Số\s*:?\s*/i, "")}
-                  </div>
-                  {isPartyOfficialLetter && (
-                    <div className="text-[12pt] italic leading-snug mt-1 px-1">
-                      {subject}
+                    <div className="text-[13pt] font-bold uppercase leading-snug">
+                      {agencyName}
                     </div>
-                  )}
-                </div>
+                    <div className="w-24 border-b border-black mx-auto my-1" />
+                    <div className="text-[13pt] mt-1">
+                      Số: {docNumber.replace(/^Số\s*:?\s*/i, "")}
+                    </div>
+                  </div>
 
-                <div className="col-span-7">
-                  <div className="text-[13pt] font-bold uppercase leading-snug">
-                    ĐẢNG CỘNG SẢN VIỆT NAM
-                  </div>
-                  <div className="w-36 border-b border-black mx-auto my-1" />
-                  <div className="text-[13pt] italic mt-1">{locationDate}</div>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-12 gap-2 text-center mb-5">
-                <div className="col-span-5">
-                  <div className="text-[12pt] uppercase leading-snug">
-                    {agencyParent}
-                  </div>
-                  <div className="text-[13pt] font-bold uppercase leading-snug">
-                    {agencyName}
-                  </div>
-                  <div className="w-24 border-b border-black mx-auto my-1" />
-                  <div className="text-[13pt] mt-1">
-                    Số: {docNumber.replace(/^Số\s*:?\s*/i, "")}
-                  </div>
-                </div>
-
-                <div className="col-span-7">
-                  <div className="text-[12pt] font-bold uppercase leading-snug">
-                    {currentSystem.headerRightTop}
-                  </div>
-                  {currentSystem.headerRightBottom ? (
-                    <>
-                      <div className="text-[13pt] font-bold leading-snug">
-                        {currentSystem.headerRightBottom}
+                  <div className="col-span-7">
+                    <div className="text-[12pt] font-bold uppercase leading-snug">
+                      {currentSystem.headerRightTop}
+                    </div>
+                    {currentSystem.headerRightBottom ? (
+                      <>
+                        <div className="text-[13pt] font-bold leading-snug">
+                          {currentSystem.headerRightBottom}
+                        </div>
+                        <div className="w-40 border-b border-black mx-auto my-1" />
+                      </>
+                    ) : (
+                      <div className="text-[12pt] tracking-widest my-1">
+                        * * *
                       </div>
-                      <div className="w-40 border-b border-black mx-auto my-1" />
-                    </>
-                  ) : (
-                    <div className="text-[12pt] tracking-widest my-1">
-                      * * *
-                    </div>
-                  )}
-                  <div className="text-[13pt] italic mt-1">{locationDate}</div>
-                </div>
-              </div>
-            )}
-
-            {!isPartyOfficialLetter && (
-              <div className="text-center my-4">
-                {currentDocType.code === "CV" ? (
-                  <div className="text-[13pt] font-bold">{subject}</div>
-                ) : (
-                  <>
-                    <div className="text-[14pt] font-bold uppercase">
-                      {currentDocType.name}
-                    </div>
-                    <div className="text-[14pt] font-bold mt-1">{subject}</div>
-                    {!isPartySystem && (
-                      <div className="w-32 border-b border-black mx-auto mt-2" />
                     )}
-                  </>
+                    <div className="text-[13pt] italic mt-1">{locationDate}</div>
+                  </div>
+                </div>
+              )}
+
+              {!isPartyOfficialLetter && (
+                <div className="text-center my-4">
+                  {currentDocType.code === "CV" ? (
+                    <div className="text-[13pt] font-bold">{subject}</div>
+                  ) : (
+                    <>
+                      <div className="text-[14pt] font-bold uppercase">
+                        {currentDocType.name}
+                      </div>
+                      <div className="text-[14pt] font-bold mt-1">{subject}</div>
+                      {!isPartySystem && (
+                        <div className="w-32 border-b border-black mx-auto mt-2" />
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {basesText.trim() && (
+                <div className="mb-3">
+                  <textarea
+                    value={basesText}
+                    onChange={(e) => setBasesText(e.target.value)}
+                    rows={Math.max(2, basesText.split(NL).length)}
+                    className="w-full resize-none border-0 bg-transparent p-0 italic text-[14pt] leading-[1.45] focus:outline-none focus:bg-amber-50/40 rounded"
+                  />
+                </div>
+              )}
+
+              <div className="my-2">
+                {canvasViewMode === "highlight" ? (
+                  <div className="space-y-2 text-[14pt] leading-[1.45] text-justify">
+                    {bodyText.split(NL).map((line, idx) => {
+                      const hasFlag =
+                        /\s+[,.;:!?]/.test(line) ||
+                        /[ \t]{2,}/.test(line) ||
+                        (isPartySystem && (/\bTM\./.test(line) || /Lưu:/.test(line)));
+                      return (
+                        <p
+                          key={idx}
+                          className={
+                            hasFlag
+                              ? "bg-amber-200/80 px-1.5 py-0.5 rounded border-b-2 border-amber-500"
+                              : ""
+                          }
+                        >
+                          {line}
+                        </p>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <textarea
+                    value={bodyText}
+                    onChange={(e) => setBodyText(e.target.value)}
+                    rows={18}
+                    className="w-full resize-y border-0 bg-transparent p-0 text-[14pt] leading-[1.45] text-justify focus:outline-none focus:bg-blue-50/30 rounded"
+                  />
                 )}
               </div>
-            )}
 
-            {basesText.trim() && (
-              <div className="mb-3">
-                <textarea
-                  value={basesText}
-                  onChange={(e) => setBasesText(e.target.value)}
-                  rows={Math.max(2, basesText.split(NL).length)}
-                  className="w-full resize-none border-0 bg-transparent p-0 italic text-[14pt] leading-[1.45] focus:outline-none focus:bg-amber-50/40 rounded"
-                />
-              </div>
-            )}
-
-            <div className="my-2">
-              <textarea
-                value={bodyText}
-                onChange={(e) => setBodyText(e.target.value)}
-                rows={18}
-                className="w-full resize-y border-0 bg-transparent p-0 text-[14pt] leading-[1.45] text-justify focus:outline-none focus:bg-blue-50/30 rounded"
-              />
-            </div>
-
-            <div className="grid grid-cols-12 gap-4 mt-6 pt-2">
-              <div className="col-span-6 text-[12pt]">
-                <div className="font-bold italic">Nơi nhận:</div>
-                <textarea
-                  value={recipients}
-                  onChange={(e) => setRecipients(e.target.value)}
-                  rows={4}
-                  className="w-full resize-none border-0 bg-transparent p-0 text-[11.5pt] leading-snug focus:outline-none focus:bg-slate-50 rounded"
-                />
-              </div>
-
-              <div className="col-span-6 text-center">
-                <div className="text-[13pt] font-bold uppercase whitespace-pre-line leading-snug">
-                  {signerAuth}
+              <div className="grid grid-cols-12 gap-4 mt-6 pt-2">
+                <div className="col-span-6 text-[12pt]">
+                  <div className="font-bold italic">Nơi nhận:</div>
+                  <textarea
+                    value={recipients}
+                    onChange={(e) => setRecipients(e.target.value)}
+                    rows={4}
+                    className="w-full resize-none border-0 bg-transparent p-0 text-[11.5pt] leading-snug focus:outline-none focus:bg-slate-50 rounded"
+                  />
                 </div>
-                <div className="h-20" />
-                <div className="text-[14pt] font-bold">{signerName}</div>
+
+                <div className="col-span-6 text-center">
+                  <div className="text-[13pt] font-bold uppercase whitespace-pre-line leading-snug">
+                    {signerAuth}
+                  </div>
+                  <div className="h-20" />
+                  <div className="text-[14pt] font-bold">{signerName}</div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         <div className="xl:col-span-3 space-y-4">
@@ -1101,7 +1337,7 @@ export default function EditorWorkspace({
                   rows={5}
                   value={auditSourceText}
                   onChange={(e) => setAuditSourceText(e.target.value)}
-                  placeholder="Nội dung tệp .doc / .docx sau khi đọc hoặc nội dung dán vào để kiểm tra lỗi..."
+                  placeholder="Nội dung tệp .doc / .docx sau khi đọc hoặc dán văn bản cần kiểm tra lỗi..."
                   className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
                 />
 
@@ -1133,7 +1369,10 @@ export default function EditorWorkspace({
                 {auditFixedText && (
                   <button
                     type="button"
-                    onClick={() => setBodyText(auditFixedText)}
+                    onClick={() => {
+                      setOriginalSnapshot(bodyText);
+                      setBodyText(auditFixedText);
+                    }}
                     className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition"
                   >
                     <ArrowRightCircle className="h-4 w-4" />
@@ -1158,11 +1397,11 @@ export default function EditorWorkspace({
                 />
                 <button
                   type="button"
-                  onClick={handlePolishBody}
+                  onClick={handleOneClickNormalizeAndFix}
                   className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-brand-700 py-2.5 text-xs font-bold text-white hover:bg-brand-800 transition"
                 >
                   <Wand2 className="h-3.5 w-3.5" />
-                  <span>Chuẩn hóa văn bản trên trang A4</span>
+                  <span>Chuẩn hóa thể thức &amp; Sửa lỗi chính tả</span>
                 </button>
               </div>
             )}

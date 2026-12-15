@@ -68,24 +68,101 @@ function formatDocNumberBySystem(sysId: SystemId, code: string): string {
   return sysId === "dang" ? `798-${code}/TU` : `125/${code}-VP`;
 }
 
+function isBoilerplateOrBannerLine(line: string): boolean {
+  const t = line.trim();
+  if (!t || t.length < 2) return true;
+  if (/^\[Tài liệu:.*\]$/i.test(t) || /^\[Trang \d+/i.test(t)) return true;
+  if (/^\$[\^\w]+\$$/.test(t) || /^[\*\-_~=•·+]+$/.test(t)) return true;
+
+  // Lọc bỏ tiêu đề quốc hiệu, tiêu ngữ, cơ quan hành chính đầu trang, số/ký hiệu, nơi nhận, chữ ký
+  const normalized = t
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.…:;,]+$/g, "")
+    .trim();
+
+  const boilerplateExact = new Set([
+    "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+    "CONG HOA XA HOI CHU NGHIA VIET NAM",
+    "ĐỘC LẬP - TỰ DO - HẠNH PHÚC",
+    "ĐỘC LẬP, TỰ DO, HẠNH PHÚC",
+    "DOC LAP - TU DO - HANH PHUC",
+    "ĐẢNG CỘNG SẢN VIỆT NAM",
+    "BỘ CÔNG AN",
+    "CÔNG AN TỈNH ĐỒNG THÁP",
+    "NƠI NHẬN",
+    "NHƯ TRÊN",
+    "LÃNH ĐẠO CƠ QUAN (ĐỂ B/C)",
+    "LƯU: VT, VP",
+    "LƯU VT, VP",
+    "KT. GIÁM ĐỐC",
+    "PHÓ GIÁM ĐỐC",
+    "GIÁM ĐỐC",
+  ]);
+
+  if (boilerplateExact.has(normalized)) return true;
+  if (/^(SỐ|KÝ HIỆU)\s*:?\s*\S+/i.test(t) && t.length < 45) return true;
+  if (
+    /^(TỈNH|HUYỆN|XÃ|PHƯỜNG|THỊ TRẤN|SỞ|BAN|NGÀNH|CÔNG AN|UBND|HĐND)\b/i.test(
+      t
+    ) &&
+    t.length < 55 &&
+    !/\b(YÊU CẦU|TRIỂN KHAI|THỰC HIỆN|BÁO CÁO|ĐỀ NGHỊ|RÀ SOÁT|CHỈ ĐẠO|NHIỆM VỤ)\b/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  if (/^[^\s,]+,\s*ngày\s+\d{1,2}\s+tháng\s+\d{1,2}\s+năm\s+\d{4}/i.test(t)) {
+    return true;
+  }
+
+  return false;
+}
+
 function cleanExtractedLines(raw: string): string {
   return raw
     .replace(/\r\n/g, NL)
     .split(/\n/)
-    .map((line) => line.replace(/[ \t]+/g, " ").trim())
-    .filter((line) => line.length > 0)
+    .map((line) =>
+      line
+        .replace(/\$[\^_]?\d+\$?/g, " ")
+        .replace(/[ \t]+/g, " ")
+        .trim()
+    )
+    .filter((line) => !isBoilerplateOrBannerLine(line))
     .join(NL)
     .replace(/\n{3,}/g, PARA_SEP)
     .trim();
 }
 
 async function extractViaGeminiApi(
-  file: File,
-  onProgress?: (msg: string) => void
+  file: File | null,
+  onProgress?: (msg: string) => void,
+  options?: {
+    mode?: "extract" | "synthesize_report";
+    docTypeName?: string;
+    systemName?: string;
+    contextText?: string;
+  }
 ): Promise<string> {
-  onProgress?.(`Đang dùng AI đọc & nhận diện chữ từ "${file.name}"...`);
+  const mode = options?.mode || "extract";
+  if (mode === "synthesize_report") {
+    onProgress?.(
+      "AI đang đọc nội dung, chắt lọc yêu cầu cốt lõi và tổng hợp dự thảo..."
+    );
+  } else if (file) {
+    onProgress?.(`Đang dùng AI đọc & nhận diện chữ từ "${file.name}"...`);
+  }
+
   const formData = new FormData();
-  formData.append("file", file);
+  if (file) {
+    formData.append("file", file);
+  }
+  formData.append("mode", mode);
+  if (options?.docTypeName) formData.append("docTypeName", options.docTypeName);
+  if (options?.systemName) formData.append("systemName", options.systemName);
+  if (options?.contextText) formData.append("contextText", options.contextText);
 
   const response = await fetch("/api/extract-document", {
     method: "POST",
@@ -94,20 +171,25 @@ async function extractViaGeminiApi(
 
   const payload = await response.json();
   if (response.ok) {
-    const cleaned = cleanExtractedLines(payload?.text || "");
+    const cleaned =
+      mode === "synthesize_report"
+        ? (payload?.text || "").replace(/\r\n/g, NL).trim()
+        : cleanExtractedLines(payload?.text || "");
     if (cleaned) {
       return cleaned;
     }
   }
 
-  const errMsg =
-    payload?.error || `Không đọc được tệp "${file.name}" qua AI.`;
+  const errMsg = payload?.error || `Không đọc được tài liệu qua AI.`;
   const isImage =
-    (file.type || "").startsWith("image/") ||
-    /\.(png|jpe?g|webp|bmp|gif|tif?f)$/i.test(file.name);
+    file &&
+    ((file.type || "").startsWith("image/") ||
+      /\.(png|jpe?g|webp|bmp|gif|tif?f)$/i.test(file.name));
 
   if (
+    file &&
     isImage &&
+    mode === "extract" &&
     (payload?.quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg))
   ) {
     onProgress?.(
@@ -123,13 +205,13 @@ async function extractViaGeminiApi(
 
   if (payload?.highDemand || /high demand|503|overloaded/i.test(errMsg)) {
     throw new Error(
-      `Máy chủ AI hiện đang quá tải tạm thời khi đọc tệp "${file.name}". Hãy bấm tải lại tệp sau vài giây hoặc chụp ảnh các trang chính của văn bản để đọc nhanh và ổn định hơn.`
+      `Máy chủ AI hiện đang quá tải tạm thời. Hãy bấm lại sau vài giây hoặc rút gọn/chụp ảnh các trang chính để xử lý nhanh hơn.`
     );
   }
 
   if (/quota|limit:\s*0|429/i.test(errMsg)) {
     throw new Error(
-      `API hiện báo hết hạn mức cho dự án này (limit: 0). Hãy kiểm tra hạn mức hoặc bật thanh toán cho Project gắn với GEMINI_API_KEY tại Google AI Studio (aistudio.google.com), hoặc tải ảnh chụp từng trang để OCR tự động.`
+      `API hiện báo hết hạn mức cho dự án này (limit: 0). Hệ thống sẽ tự chuyển sang bộ lọc & tổng hợp nội dung cốt lõi tại máy.`
     );
   }
 
@@ -170,7 +252,7 @@ async function extractTextFromUploadedFile(
     /\.(png|jpe?g|webp|bmp|gif|tif?f)$/.test(lower);
 
   if (isPdf || isImage) {
-    return extractViaGeminiApi(file, onProgress);
+    return extractViaGeminiApi(file, onProgress, { mode: "extract" });
   }
 
   onProgress?.(`Đang đọc tệp văn bản "${file.name}"...`);
@@ -187,7 +269,7 @@ async function extractTextFromUploadedFile(
     return cleaned;
   }
 
-  return extractViaGeminiApi(file, onProgress);
+  return extractViaGeminiApi(file, onProgress, { mode: "extract" });
 }
 
 function analyzeAndNormalizeText(
@@ -297,6 +379,58 @@ function analyzeAndNormalizeText(
   return { issues, normalized: fixed };
 }
 
+function distillCoreRequirementsLocal(rawContext: string): {
+  coreSubject: string;
+  corePoints: string[];
+} {
+  const cleanContext = cleanExtractedLines(rawContext);
+  const rawLines = cleanContext
+    ? cleanContext
+        .split(/\r?\n/)
+        .map((l) => l.replace(/^[-+*•\d.)]+\s*/, "").trim())
+        .filter((l) => l.length >= 8 && !isBoilerplateOrBannerLine(l))
+    : [];
+
+  // Ưu tiên giữ các câu/dòng mang nội dung yêu cầu, nhiệm vụ, chỉ đạo, rà soát, báo cáo
+  const requirementKeywords =
+    /\b(yêu cầu|triển khai|thực hiện|rà soát|kiểm tra|đôn đốc|báo cáo|đề xuất|kiến nghị|tổ chức|phối hợp|cập nhật|hoàn thành|xử lý|định danh|dữ liệu|hồ sơ)\b/i;
+
+  const prioritized = rawLines.filter((l) => requirementKeywords.test(l));
+  const candidates = prioritized.length >= 2 ? prioritized : rawLines;
+
+  // Khử trùng lặp gần giống nhau
+  const uniquePoints: string[] = [];
+  for (const item of candidates) {
+    const normKey = item
+      .toLowerCase()
+      .replace(/[^a-zà-ỹ0-9]/gi, "")
+      .slice(0, 36);
+    if (!normKey) continue;
+    const isDup = uniquePoints.some(
+      (existing) =>
+        existing
+          .toLowerCase()
+          .replace(/[^a-zà-ỹ0-9]/gi, "")
+          .slice(0, 36) === normKey
+    );
+    if (!isDup) {
+      uniquePoints.push(item);
+    }
+    if (uniquePoints.length >= 6) break;
+  }
+
+  const coreSubject =
+    uniquePoints[0] || "kết quả rà soát, triển khai các nhiệm vụ được giao";
+
+  return {
+    coreSubject,
+    corePoints:
+      uniquePoints.length > 0
+        ? uniquePoints
+        : ["Triển khai thực hiện đầy đủ các nhiệm vụ theo văn bản căn cứ."],
+  };
+}
+
 export default function EditorWorkspace({
   legalUpdates = [],
   userEmail = null,
@@ -386,76 +520,126 @@ export default function EditorWorkspace({
     [bodyText, isPartySystem]
   );
 
-  const buildFromReferenceText = (
+  const applyLocalSynthesizedDraft = (
     targetDoc: DocTypeOption,
     contextText: string,
-    targetSysId: SystemId
+    targetSysId: SystemId,
+    reasonPrefix?: string
   ) => {
-    const cleanContext = cleanExtractedLines(contextText);
-    const contentLines = cleanContext
-      ? cleanContext
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(
-            (l) =>
-              l &&
-              !l.startsWith("[Tài liệu:") &&
-              !/^\[Trang \d+/.test(l)
-          )
-      : [];
+    const { coreSubject, corePoints } = distillCoreRequirementsLocal(contextText);
+    const shortSubject =
+      coreSubject.length > 110
+        ? `${coreSubject.slice(0, 107).trim()}...`
+        : coreSubject;
 
-    if (contentLines.length === 0) {
-      setDocAutoNotice(
-        `Chưa có nội dung văn bản căn cứ để phân tích. Hãy dán nội dung văn bản vào ô "3. Đề cương & Căn cứ" hoặc tải tệp/ảnh chụp rõ chữ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
-      );
-      return;
-    }
-
-    const extractedSubject = contentLines[0];
     setSubject(
       targetSysId === "dang" && targetDoc.code === "CV"
-        ? extractedSubject.toLowerCase().startsWith("về việc")
-          ? extractedSubject
-          : `về việc ${extractedSubject.charAt(0).toLowerCase()}${extractedSubject.slice(1)}`
-        : /^báo cáo\b/i.test(extractedSubject)
-        ? extractedSubject
+        ? shortSubject.toLowerCase().startsWith("về việc")
+          ? shortSubject
+          : `về việc ${shortSubject.charAt(0).toLowerCase()}${shortSubject.slice(1)}`
+        : /^báo cáo\b/i.test(shortSubject)
+        ? shortSubject
         : targetDoc.code === "BC"
-        ? `Báo cáo kết quả thực hiện: ${extractedSubject}`
-        : extractedSubject
+        ? `Báo cáo kết quả thực hiện: ${shortSubject}`
+        : shortSubject
     );
-
-    const actionItems = contentLines.map((line, idx) => {
-      const cleanItem = line.replace(/^[-+*•\d.)]+\s*/, "").trim();
-      return `${idx + 1}. Về nội dung "${cleanItem}": Căn cứ yêu cầu đặt ra, đơn vị đã rà soát hiện trạng, tổ chức triển khai theo đúng thẩm quyền và tiến độ; đối chiếu kết quả thực hiện, vướng mắc phát sinh và đề xuất phương án xử lý cụ thể.`;
-    });
 
     const isReportLike =
       targetDoc.code === "BC" || targetDoc.name.toUpperCase().includes("BÁO CÁO");
 
     const drafted = isReportLike
       ? [
-          `Căn cứ nội dung văn bản/đề cương đã tiếp nhận, cơ quan/đơn vị báo cáo chi tiết từng nội dung thực hiện như sau:`,
-          "I. TÌNH HÌNH TRIỂN KHAI VÀ NỘI DUNG CĂN CỨ",
-          ...actionItems.slice(0, Math.max(1, Math.ceil(actionItems.length / 2))),
-          "II. KẾT QUẢ THỰC HIỆN, TỒN TẠI VÀ ĐỀ XUẤT XỬ LÝ",
-          ...actionItems.slice(Math.max(1, Math.ceil(actionItems.length / 2))),
-          "III. KIẾN NGHỊ, ĐỀ XUẤT VÀ TỔ CHỨC THỰC HIỆN",
-          "Đề nghị cơ quan/đơn vị chủ trì, phối hợp xem xét cho ý kiến chỉ đạo đối với các nội dung trên để triển khai thống nhất, đúng quy định./.",
+          "I. NỘI DUNG CỐT LÕI VÀ YÊU CẦU TRIỂN KHAI",
+          `Qua nghiên cứu tài liệu căn cứ, các yêu cầu trọng tâm cần tập trung thực hiện gồm: ${corePoints
+            .map((p) => p.replace(/[.。]+$/, ""))
+            .join("; ")}.`,
+          "II. TÌNH HÌNH THỰC HIỆN VÀ KẾT QUẢ BƯỚC ĐẦU",
+          "Đơn vị đã rà soát hiện trạng, phân công nhiệm vụ cụ thể theo chức năng và tổ chức triển khai các nội dung yêu cầu đúng quy định, bảo đảm tiến độ và chất lượng.",
+          "III. KHÓ KHĂN, VƯỚNG MẮC VÀ KIẾN NGHỊ, ĐỀ XUẤT",
+          "Trong quá trình triển khai, đơn vị tổng hợp các vướng mắc thực tiễn phát sinh và kiến nghị, đề xuất phương án xử lý để bảo đảm thống nhất, hiệu quả./.",
         ]
       : [
-          `Căn cứ nội dung văn bản/đề cương đã tiếp nhận, cơ quan/đơn vị dự thảo ${targetDoc.name} cụ thể theo từng yêu cầu sau:`,
-          "I. NỘI DUNG TRIỂN KHAI THEO VĂN BẢN CĂN CỨ",
-          ...actionItems,
+          "I. NỘI DUNG CỐT LÕI CẦN THỰC HIỆN",
+          ...corePoints.map(
+            (pt, i) => `${i + 1}. ${pt.replace(/[.。]+$/, "")}.`
+          ),
           "II. TỔ CHỨC THỰC HIỆN",
-          "Các bộ phận, cá nhân liên quan căn cứ nội dung trên tổ chức thực hiện nghiêm túc, báo cáo tiến độ và kết quả đúng thời hạn./.",
+          "Các bộ phận, cá nhân liên quan căn cứ nội dung trên tổ chức thực hiện nghiêm túc, báo cáo kết quả đúng thời hạn./.",
         ];
 
     const joined = drafted.join(PARA_SEP);
     setOriginalSnapshot(joined);
     setBodyText(joined);
     setDocAutoNotice(
-      `Đã đọc ${contentLines.length} dòng nội dung căn cứ và dựng ${targetDoc.name} bám sát nội dung văn bản.`
+      `${reasonPrefix ? `${reasonPrefix} ` : ""}Đã chắt lọc ${corePoints.length} ý cốt lõi và dựng ${targetDoc.name} (đã loại bỏ quốc hiệu, tiêu ngữ, biểu ngữ).`
     );
+  };
+
+  const buildFromReferenceText = async (
+    targetDoc: DocTypeOption,
+    contextText: string,
+    targetSysId: SystemId
+  ) => {
+    const cleanContext = cleanExtractedLines(contextText);
+    if (!cleanContext) {
+      setDocAutoNotice(
+        `Chưa có nội dung văn bản căn cứ để phân tích. Hãy dán nội dung hoặc tải tệp/ảnh rõ chữ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
+      );
+      return;
+    }
+
+    if (localOnlyMode) {
+      applyLocalSynthesizedDraft(targetDoc, cleanContext, targetSysId);
+      return;
+    }
+
+    setIsReadingFile(true);
+    try {
+      const aiDraft = await extractViaGeminiApi(null, setDocAutoNotice, {
+        mode: "synthesize_report",
+        docTypeName: targetDoc.name,
+        systemName: SYSTEMS[targetSysId].name,
+        contextText: cleanContext.slice(0, 12000),
+      });
+
+      const blocks = aiDraft
+        .split(/\n{2,}/)
+        .map((b) => b.trim())
+        .filter(Boolean);
+
+      if (blocks.length >= 2) {
+        const firstLine = blocks[0].split(/\n/)[0].trim();
+        if (firstLine && firstLine.length <= 150) {
+          setSubject(
+            targetSysId === "dang" && targetDoc.code === "CV"
+              ? firstLine.toLowerCase().startsWith("về việc")
+                ? firstLine
+                : `về việc ${firstLine.charAt(0).toLowerCase()}${firstLine.slice(1)}`
+              : firstLine
+          );
+          const restBody = blocks.slice(1).join(PARA_SEP);
+          setOriginalSnapshot(restBody);
+          setBodyText(restBody);
+        } else {
+          setOriginalSnapshot(aiDraft);
+          setBodyText(aiDraft);
+        }
+        setDocAutoNotice(
+          `AI đã đọc, chắt lọc nội dung cốt lõi và dựng ${targetDoc.name} gọn gàng (không đưa tiêu đề biểu ngữ).`
+        );
+      } else {
+        applyLocalSynthesizedDraft(targetDoc, cleanContext, targetSysId);
+      }
+    } catch (err) {
+      applyLocalSynthesizedDraft(
+        targetDoc,
+        cleanContext,
+        targetSysId,
+        err instanceof Error ? `(${err.message})` : undefined
+      );
+    } finally {
+      setIsReadingFile(false);
+    }
   };
 
   const handleSwitchSystem = (newSys: SystemId) => {
@@ -470,7 +654,7 @@ export default function EditorWorkspace({
     setBasesText((firstDoc.defaultBases || []).join(NL));
 
     if (cleanExtractedLines(referenceDocs).length > 0) {
-      buildFromReferenceText(firstDoc, referenceDocs, newSys);
+      void buildFromReferenceText(firstDoc, referenceDocs, newSys);
     } else {
       const defaultBody = (firstDoc.defaultBody || []).join(PARA_SEP);
       setOriginalSnapshot(defaultBody);
@@ -498,7 +682,7 @@ export default function EditorWorkspace({
       setSubject(found.defaultSubject);
       setBasesText((found.defaultBases || []).join(NL));
       if (cleanExtractedLines(referenceDocs).length > 0) {
-        buildFromReferenceText(found, referenceDocs, systemId);
+        void buildFromReferenceText(found, referenceDocs, systemId);
       } else {
         const nextBody = (found.defaultBody || []).join(PARA_SEP);
         setOriginalSnapshot(nextBody);
@@ -582,10 +766,11 @@ export default function EditorWorkspace({
 
     setUploadedFileNames(mergedNames);
     setReferenceDocs(mergedContext);
-    if (cleanExtractedLines(mergedContext).length > 0) {
-      buildFromReferenceText(currentDocType, mergedContext, systemId);
-    }
     setIsReadingFile(false);
+
+    if (cleanExtractedLines(mergedContext).length > 0) {
+      await buildFromReferenceText(currentDocType, mergedContext, systemId);
+    }
     e.target.value = "";
   };
 
@@ -883,7 +1068,7 @@ export default function EditorWorkspace({
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>
-              {localOnlyMode ? "Xử lý tại máy" : "Đọc PDF/Ảnh bằng AI"}
+              {localOnlyMode ? "Xử lý tại máy" : "AI lọc cốt lõi & đọc tệp"}
             </span>
           </button>
 
@@ -966,7 +1151,7 @@ export default function EditorWorkspace({
         </div>
 
         <div className="text-[11px] text-slate-600">
-          Hỗ trợ đọc trực tiếp PDF văn bản, PDF scan, ảnh chụp và tệp Word (.docx).
+          Tự lọc bỏ tiêu đề biểu ngữ; đọc &amp; chắt lọc yêu cầu cốt lõi để dựng dự thảo.
         </div>
       </div>
 
@@ -1152,7 +1337,7 @@ export default function EditorWorkspace({
               </h3>
               <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200 transition">
                 <Upload className="h-3 w-3 text-brand-700" />
-                <span>{isReadingFile ? "Đang đọc..." : "Tải tệp / Ảnh"}</span>
+                <span>{isReadingFile ? "Đang xử lý..." : "Tải tệp / Ảnh"}</span>
                 <input
                   type="file"
                   multiple
@@ -1190,7 +1375,11 @@ export default function EditorWorkspace({
                 type="button"
                 disabled={isReadingFile}
                 onClick={() =>
-                  buildFromReferenceText(currentDocType, referenceDocs, systemId)
+                  void buildFromReferenceText(
+                    currentDocType,
+                    referenceDocs,
+                    systemId
+                  )
                 }
                 className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-60 transition"
               >

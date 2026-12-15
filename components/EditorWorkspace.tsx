@@ -76,14 +76,24 @@ function cleanExtractedLines(raw: string): string {
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
     .filter((line) => {
       if (!line) return false;
-      if (/^(%PDF-|%%EOF|\d+\s+\d+\s+obj|endobj|stream|endstream|xref|trailer)/i.test(line)) {
+      if (
+        /^(%PDF-|%%EOF|\d+\s+\d+\s+obj|endobj|stream|endstream|xref|trailer)/i.test(
+          line
+        )
+      ) {
         return false;
       }
-      if (/^\/(Type|Font|Page|Pages|Catalog|Resources|ProcSet|MediaBox|Contents|Filter|FlateDecode)\b/.test(line)) {
+      if (
+        /^\/(Type|Font|Page|Pages|Catalog|Resources|ProcSet|MediaBox|Contents|Filter|FlateDecode)\b/.test(
+          line
+        )
+      ) {
         return false;
       }
       const readableChars = (
-        line.match(/[A-Za-zÀ-ỹ0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/g) || []
+        line.match(
+          /[A-Za-zÀ-ỹ0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]/g
+        ) || []
       ).length;
       return readableChars >= 3;
     })
@@ -118,11 +128,10 @@ async function extractTextFromPdfFile(
   const latin1 = new TextDecoder("latin1").decode(buffer);
   const textChunks: string[] = [];
 
-  // Trích xuất chuỗi trong ngoặc đơn (...) của các toán tử hiển thị chữ trong PDF
   const parenMatches = latin1.match(/\((?:\\.|[^\\()])*\)\s*(?:Tj|TJ|')/g);
   if (parenMatches && parenMatches.length > 0) {
     for (const chunk of parenMatches) {
-      const innerMatch = chunk.match(/^\((.*)\)\s*(?:Tj|TJ|')$/s);
+      const innerMatch = chunk.match(/^\(([\s\S]*)\)\s*(?:Tj|TJ|')$/);
       if (innerMatch && innerMatch[1]) {
         const unescaped = innerMatch[1]
           .replace(/\\\(/g, "(")
@@ -142,7 +151,6 @@ async function extractTextFromPdfFile(
     ) || []
   ).length;
 
-  // Nếu PDF bị mã hóa/nén/ký số hoặc là bản scan không có lớp chữ rõ ràng -> chạy OCR
   if (directText.length < 40 || vietnameseCount < 5) {
     try {
       const ocrText = await runOcrOnImageSource(file, onProgress);

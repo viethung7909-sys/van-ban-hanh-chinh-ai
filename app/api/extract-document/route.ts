@@ -47,12 +47,10 @@ export async function POST(req: NextRequest) {
     const prompt =
       "Hãy trích xuất toàn bộ nội dung văn bản tiếng Việt có trong tệp này một cách chính xác, đầy đủ từng trang, từng mục, số hiệu, căn cứ pháp lý, ngày tháng, nội dung và bảng biểu (trình bày từng dòng rõ ràng). Chỉ trả về phần nội dung văn bản đã trích xuất, không thêm lời chào hay nhận xét.";
 
-    const modelsToTry = [
-      "gemini-3.8-flash",
-      "gemini-4-hydrogen",
-      "gemini-4-neon",
-    ];
+    // Ưu tiên model có hỗ trợ gói miễn phí (gemini-4-hydrogen) trước
+    const modelsToTry = ["gemini-4-hydrogen"];
     let lastError = "Không trích xuất được nội dung từ Gemini API.";
+    let isQuotaExceeded = false;
 
     for (const modelName of modelsToTry) {
       const response = await fetch(
@@ -86,8 +84,15 @@ export async function POST(req: NextRequest) {
       const data = await response.json();
 
       if (!response.ok) {
-        lastError =
+        const msg =
           data?.error?.message || `Lỗi Gemini API (${response.status})`;
+        lastError = msg;
+        if (
+          response.status === 429 ||
+          /quota|exceeded|limit:\s*0/i.test(msg)
+        ) {
+          isQuotaExceeded = true;
+        }
         continue;
       }
 
@@ -105,7 +110,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ error: lastError }, { status: 502 });
+    return NextResponse.json(
+      {
+        error: lastError,
+        quotaExceeded: isQuotaExceeded,
+      },
+      { status: isQuotaExceeded ? 429 : 502 }
+    );
   } catch (err) {
     return NextResponse.json(
       {

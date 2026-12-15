@@ -158,18 +158,10 @@ async function configurePdfWorker(pdfjsLib: {
       import.meta.url
     ).toString();
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
-    return;
   } catch {
-    // Fallback nếu môi trường không phân giải được import.meta.url cho worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
   }
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
-}
-  } catch {
-    // Fallback sang CDN nếu import worker cục bộ không trả về mã nguồn
-  }
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://unpkg.com/pdfjs-dist@4.8.69/legacy/build/pdf.worker.min.mjs";
 }
 
 async function extractTextFromPdfFile(

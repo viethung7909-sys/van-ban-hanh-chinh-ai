@@ -68,11 +68,14 @@ async function extractTextFromUploadedFile(file: File): Promise<string> {
     return (result.value || "").replace(/\n{3,}/g, PARA_SEP).trim();
   }
 
-  const rawText = await file.text();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  const rawText = decoder.decode(buffer);
   return rawText
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<[^>]+>/g, NL)
+    .replace(/[^\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF\r\n\t]/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, PARA_SEP)
     .trim();
 }
@@ -353,7 +356,7 @@ export default function EditorWorkspace({
 
     if (!rawContent.trim()) {
       setAuditReport(
-        "Vui lòng tải tệp .docx / .txt lên hoặc dán nội dung văn bản cần kiểm tra lỗi."
+        "Vui lòng tải tệp .doc / .docx / .txt lên hoặc dán nội dung văn bản cần kiểm tra lỗi."
       );
       setAuditFixedText(null);
       return;
@@ -844,7 +847,7 @@ export default function EditorWorkspace({
               rows={4}
               value={referenceDocs}
               onChange={(e) => setReferenceDocs(e.target.value)}
-              placeholder="Tải tệp .docx / .txt hoặc dán đề cương/tài liệu căn cứ..."
+              placeholder="Tải tệp .doc / .docx / .txt hoặc dán đề cương/tài liệu căn cứ..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
             />
 
@@ -1078,7 +1081,7 @@ export default function EditorWorkspace({
                   </span>
                   <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-red-50 border border-brand-200 px-2.5 py-1 text-[11px] font-bold text-brand-700 hover:bg-red-100 transition">
                     <Upload className="h-3 w-3" />
-                    <span>Up tệp .docx</span>
+                    <span>Up tệp .doc/.docx</span>
                     <input
                       type="file"
                       accept=".docx,.doc,.txt,.md,.html"
@@ -1098,7 +1101,7 @@ export default function EditorWorkspace({
                   rows={5}
                   value={auditSourceText}
                   onChange={(e) => setAuditSourceText(e.target.value)}
-                  placeholder="Nội dung tệp .docx sau khi đọc hoặc nội dung dán vào để kiểm tra lỗi..."
+                  placeholder="Nội dung tệp .doc / .docx sau khi đọc hoặc nội dung dán vào để kiểm tra lỗi..."
                   className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-brand-600 focus:outline-none"
                 />
 
@@ -1230,31 +1233,4 @@ export default function EditorWorkspace({
       </div>
     </div>
   );
-}
-async function extractTextFromUploadedFile(file: File): Promise<string> {
-  const lower = file.name.toLowerCase();
-  const buffer = await file.arrayBuffer();
-  const firstBytes = new Uint8Array(buffer.slice(0, 2));
-  const isZipDocx =
-    lower.endsWith(".docx") ||
-    (firstBytes[0] === 0x50 && firstBytes[1] === 0x4b);
-
-  if (isZipDocx) {
-    const mammoth = await import("mammoth");
-    const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-    return (result.value || "").replace(/\n{3,}/g, PARA_SEP).trim();
-  }
-
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-  const rawText = decoder.decode(buffer);
-  const cleaned = rawText
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<[^>]+>/g, NL)
-    .replace(/[^\x20-\x7E\u00A0-\u024F\u1E00-\u1EFF\r\n\t]/g, " ")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\n{3,}/g, PARA_SEP)
-    .trim();
-
-  return cleaned;
 }

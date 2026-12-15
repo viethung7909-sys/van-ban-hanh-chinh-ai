@@ -86,7 +86,6 @@ function isLikelyBinaryGarbageLine(line: string): boolean {
     return true;
   }
 
-  // Đếm ký tự nằm ngoài bảng chữ cái + số + dấu câu tiếng Việt thông dụng
   const allowedChars =
     trimmed.match(
       /[A-Za-zÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠàáâãèéêìíòóôõùúăđĩũơƯĂẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼỀỀỂưăạảấầẩẫậắằẳẵặẹẻẽềềểỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪễệỉịọỏốồổỗộớờởỡợụủứừỬỮỰỲỴÝỶỸửữựỳỵýỷỹ0-9\s.,;:!?()\/\-–—"'“”‘’+%=&@#]/g
@@ -96,7 +95,6 @@ function isLikelyBinaryGarbageLine(line: string): boolean {
     return true;
   }
 
-  // Phát hiện chuỗi ký tự trộn chữ hoa/thường/ký hiệu bất thường kiểu dữ liệu nén
   const weirdSymbols =
     trimmed.match(/[¥§©®±×÷¿ØÞßæðøþÿˆˇ˜˘˙˚˛˝]/g) || [];
   if (weirdSymbols.length >= 2) {
@@ -163,7 +161,6 @@ async function extractTextFromPdfFile(
 
     const loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(buffer),
-      disableWorker: true,
       useSystemFonts: true,
     });
     const pdfDoc = await loadingTask.promise;
@@ -197,7 +194,6 @@ async function extractTextFromPdfFile(
       return combinedText;
     }
 
-    // Nếu PDF là bản scan / ảnh không có lớp text -> render trang đầu ra canvas rồi OCR
     if (typeof document !== "undefined" && pdfDoc.numPages >= 1) {
       onProgress?.("PDF dạng ảnh scan — đang chạy OCR nhận diện chữ...");
       const firstPage = await pdfDoc.getPage(1);

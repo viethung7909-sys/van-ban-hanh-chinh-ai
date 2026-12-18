@@ -27,6 +27,7 @@ import {
   Mic,
   FileSpreadsheet,
   LayoutGrid,
+  ClipboardList,
 } from "lucide-react";
 import { SYSTEMS, SystemId } from "@/lib/docTemplates";
 
@@ -70,8 +71,42 @@ const PARA_SEP = NL + NL;
 const ACCEPTED_FILE_TYPES =
   ".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.txt,.md,.html,.csv,.mp3,.wav,.m4a";
 
+// Các câu mẫu chuẩn định hướng chiều tham mưu để người dùng chọn & chỉnh sửa nhanh
+const ROLE_PROMPT_TEMPLATES: Array<{ label: string; text: string }> = [
+  {
+    label: "Báo cáo kết quả (cấp dưới)",
+    text: "Vai trò của tôi: [Đơn vị cấp dưới / Phòng tham mưu] — Mục đích: Báo cáo kết quả thực hiện gửi cấp trên — Kỳ báo cáo: [6 tháng đầu năm / năm 2026].",
+  },
+  {
+    label: "Kế hoạch triển khai cụ thể",
+    text: "Vai trò của tôi: [Cơ quan chủ trì thực hiện] — Mục đích: Xây dựng Kế hoạch triển khai chi tiết bám sát văn bản giao việc — Thời hạn hoàn thành: [quý/năm 2026].",
+  },
+  {
+    label: "Tờ trình xin chủ trương",
+    text: "Vai trò của tôi: [Đơn vị tham mưu] — Mục đích: Tờ trình đề xuất lãnh đạo phê duyệt chủ trương/kinh phí/phương án — Trọng tâm cần xin ý kiến: [...].",
+  },
+  {
+    label: "Công văn đôn đốc / phối hợp",
+    text: "Vai trò của tôi: [Cơ quan đầu mối] — Mục đích: Đôn đốc các đơn vị trực thuộc/phối hợp báo cáo kết quả — Hạn gửi về: [ngày/tháng/2026].",
+  },
+  {
+    label: "Báo cáo tổng hợp nhiều đơn vị",
+    text: "Vai trò của tôi: [Bộ phận tổng hợp] — Mục đích: Tổng hợp số liệu, khó khăn và kiến nghị từ nhiều báo cáo bộ phận — Kỳ tổng hợp: [...].",
+  },
+];
+
 function formatDocNumberBySystem(sysId: SystemId, code: string): string {
   return sysId === "dang" ? `798-${code}/TU` : `125/${code}-VP`;
+}
+
+function stripMarkdownArtifacts(raw: string): string {
+  return raw
+    .replace(/\*\*+/g, "")
+    .replace(/__+/g, "")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/^>\s*/gm, "")
+    .replace(/\r\n/g, NL)
+    .trim();
 }
 
 function isBoilerplateOrBannerLine(line: string): boolean {
@@ -113,8 +148,7 @@ function isBoilerplateOrBannerLine(line: string): boolean {
 }
 
 function cleanExtractedLines(raw: string): string {
-  return raw
-    .replace(/\r\n/g, NL)
+  return stripMarkdownArtifacts(raw)
     .split(/\n/)
     .map((line) =>
       line
@@ -164,6 +198,55 @@ function parseApiResponseSafely(rawText: string): {
     data: null,
     plainError: `Phản hồi từ máy chủ không đúng định dạng JSON (${compact}).`,
   };
+}
+
+function buildAdvisoryChecklist(rawContext: string, bodyDraft: string): string {
+  const cleanCtx = cleanExtractedLines(rawContext);
+  const lines = cleanCtx
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // 1. Văn bản gốc đang giao việc gì
+  const refMatches = extractDocumentCitations(cleanCtx);
+  const taskLine =
+    lines.find((l) =>
+      /(kế hoạch|quyết định|công văn|đề án|tổ chức thực hiện|chỉ đạo|nhiệm vụ|yêu cầu)/i.test(
+        l
+      )
+    ) ||
+    lines[0] ||
+    "Chưa rõ nội dung giao việc cụ thể.";
+
+  // 2. Đếm & gợi ý các ô [...] cần xin số liệu
+  const bracketMatches = bodyDraft.match(/\[[^\]]{1,80}\]/g) || [];
+  const sampleBrackets = Array.from(new Set(bracketMatches)).slice(0, 5);
+
+  // 3. Mốc thời hạn / đầu mối phối hợp
+  const deadlineMatches =
+    cleanCtx.match(
+      /(?:trước ngày|ngày|quý|tháng|năm)\s+\d{1,2}(?:\/\d{1,2})?(?:\/\d{4})?|(?:trước ngày|hạn chót)[^.;\n]{0,40}/gi
+    ) || [];
+  const uniqueDeadlines = Array.from(
+    new Set(deadlineMatches.map((m) => m.trim()))
+  ).slice(0, 4);
+
+  return [
+    "PHÂN TÍCH YÊU CẦU THAM MƯU (3 Ý CẦN KIỂM TRA TRƯỚC KHI TRÌNH KÝ):",
+    `1. Văn bản gốc đang giao việc gì: ${taskLine.slice(0, 140)}${
+      refMatches.length > 0 ? ` (${refMatches.slice(0, 2).join(" ")})` : ""
+    }`,
+    `2. Các ô [...] bắt buộc phải xin số liệu (${bracketMatches.length} chỗ): ${
+      sampleBrackets.length > 0
+        ? sampleBrackets.join("; ")
+        : "Không còn ô [...] nào chưa điền."
+    }`,
+    `3. Mốc thời hạn / đầu mối cần đối chiếu: ${
+      uniqueDeadlines.length > 0
+        ? uniqueDeadlines.join("; ")
+        : "Chưa phát hiện mốc ngày/hạn cụ thể trong phần chữ trích xuất — cần rà lại văn bản gốc."
+    }`,
+  ].join(NL);
 }
 
 async function extractPdfTextLocally(
@@ -238,7 +321,7 @@ async function extractViaGeminiApi(
     const rawResult = typeof payload.text === "string" ? payload.text : "";
     const cleaned =
       mode === "synthesize_report"
-        ? rawResult.replace(/\r\n/g, NL).trim()
+        ? stripMarkdownArtifacts(rawResult)
         : cleanExtractedLines(rawResult);
     if (cleaned) {
       return cleaned;
@@ -532,7 +615,7 @@ function buildGroundedOutlineDraft(
     (l) =>
       l.length >= 12 &&
       l.length <= 150 &&
-      !/^(Số|Kính gửi|Nơi nhận|PHỤ LỤC|STT|Chỉ tiêu)/i.test(l)
+      !/^(Số|Kính gửi|Nơi nhận|PHỤ LỤC|STT|Chỉ tiêu|Vai trò của tôi)/i.test(l)
   );
   const rawTopic = vvLine
     ? vvLine.replace(/^V\/v\s+/i, "").trim()
@@ -605,7 +688,7 @@ function buildGroundedOutlineDraft(
 
   for (const line of lines) {
     if (
-      /^(Kính gửi|Nơi nhận|STT|Văn bản giao|Kết quả thực hiện|Điểm nổi bật|Nguyên nhân|Giải pháp)/i.test(
+      /^(Kính gửi|Nơi nhận|STT|Văn bản giao|Kết quả thực hiện|Điểm nổi bật|Nguyên nhân|Giải pháp|Vai trò của tôi)/i.test(
         line
       )
     ) {
@@ -813,6 +896,27 @@ export default function EditorWorkspace({
     [bodyText, isPartySystem]
   );
 
+  const handleInsertRoleTemplate = (templateText: string) => {
+    setReferenceDocs((prev) => {
+      const cleaned = prev.replace(/^Vai trò của tôi:[^\n]*\n*/i, "").trim();
+      return cleaned ? `${templateText}${PARA_SEP}${cleaned}` : templateText;
+    });
+    setDocAutoNotice(
+      "Đã chèn câu mẫu định hướng vai trò tham mưu ở đầu ô tài liệu căn cứ. Bạn hãy chỉnh lại nội dung trong dấu [...] cho sát thực tế."
+    );
+  };
+
+  const handleAnalyzeAdvisoryRequirements = () => {
+    if (!referenceDocs.trim() && !bodyText.trim()) {
+      setDocAutoNotice(
+        "Chưa có tài liệu căn cứ hoặc dự thảo để phân tích. Hãy tải tệp hoặc dán nội dung căn cứ trước."
+      );
+      return;
+    }
+    const checklist = buildAdvisoryChecklist(referenceDocs, bodyText);
+    setDocAutoNotice(checklist);
+  };
+
   const buildFromReferenceText = async (
     targetDoc: DocTypeOption,
     contextText: string,
@@ -858,7 +962,17 @@ export default function EditorWorkspace({
         contextText: cleanContext.slice(0, 18000),
       });
 
-      const blocks = aiDraft
+      // 1. Làm sạch ký tự Markdown (**, ###) trước khi tách khối
+      const normalizedDraft = stripMarkdownArtifacts(aiDraft);
+
+      // 2. Bóc dòng "GỢI Ý THÔNG TIN:" để hiển thị tham khảo ở docAutoNotice, không đổ vào A4
+      const hintMatch = normalizedDraft.match(/GỢI Ý THÔNG TIN:\s*([^\n]+)/i);
+      const hintLine = hintMatch ? hintMatch[1].trim() : null;
+      const draftWithoutHint = normalizedDraft
+        .replace(/GỢI Ý THÔNG TIN:\s*[^\n]+/gi, "")
+        .trim();
+
+      const blocks = draftWithoutHint
         .split(/\n{2,}/)
         .map((b) => b.trim())
         .filter(Boolean);
@@ -907,14 +1021,26 @@ export default function EditorWorkspace({
         setOriginalSnapshot(finalBody);
         setBodyText(finalBody);
         setDocAutoNotice(
-          `AI đã dựng đề cương & dự thảo bám sát tài liệu căn cứ (kèm ô [...] để bổ sung số liệu).`
+          [
+            "AI đã dựng đề cương & dự thảo bám sát tài liệu căn cứ (kèm ô [...] để bổ sung số liệu).",
+            hintLine ? `Gợi ý thông tin ban hành từ tài liệu gốc: ${hintLine}` : "",
+          ]
+            .filter(Boolean)
+            .join(NL)
         );
       } else {
         setSubject(grounded.subjectLine);
         setBasesText(grounded.basesLines.join(NL));
         setOriginalSnapshot(grounded.bodyDraft);
         setBodyText(grounded.bodyDraft);
-        setDocAutoNotice(grounded.summaryNote);
+        setDocAutoNotice(
+          [
+            grounded.summaryNote,
+            hintLine ? `Gợi ý thông tin ban hành từ tài liệu gốc: ${hintLine}` : "",
+          ]
+            .filter(Boolean)
+            .join(NL)
+        );
       }
     } catch (err) {
       setSubject(grounded.subjectLine);
@@ -1669,6 +1795,25 @@ export default function EditorWorkspace({
               </div>
             )}
 
+            {/* Chọn câu mẫu định hướng chiều tham mưu */}
+            <div className="space-y-1">
+              <div className="text-[10.5px] font-semibold text-slate-600">
+                Chọn nhanh vai trò &amp; mục đích tham mưu:
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {ROLE_PROMPT_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() => handleInsertRoleTemplate(tpl.text)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 px-2 py-0.5 text-[10px] font-medium text-slate-700 transition"
+                  >
+                    + {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <textarea
               rows={5}
               value={referenceDocs}
@@ -1710,8 +1855,18 @@ export default function EditorWorkspace({
               )}
             </div>
 
+            {/* Nút nhanh Phân tích yêu cầu tham mưu */}
+            <button
+              type="button"
+              onClick={handleAnalyzeAdvisoryRequirements}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/80 py-1.5 text-[11px] font-bold text-blue-800 hover:bg-blue-100 transition"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              <span>Phân tích yêu cầu tham mưu</span>
+            </button>
+
             {docAutoNotice && (
-              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 leading-relaxed">
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 whitespace-pre-line leading-relaxed">
                 {docAutoNotice}
               </div>
             )}

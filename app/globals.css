@@ -23,7 +23,7 @@
   html,
   body {
     width: 210mm;
-    height: 297mm;
+    height: auto;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -44,11 +44,29 @@
     position: absolute;
     left: 0;
     top: 0;
-    width: 210mm !important;
-    min-height: 297mm !important;
+    width: 100% !important;
+    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
     box-shadow: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  #printable-a4 p,
+  #printable-a4 tr,
+  #printable-a4 table {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #printable-a4 textarea {
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    resize: none !important;
+    overflow: visible !important;
   }
 }

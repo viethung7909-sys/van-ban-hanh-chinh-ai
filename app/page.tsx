@@ -1,188 +1,109 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FileText, LogIn, LogOut, UserCheck, LayoutGrid, Home } from "lucide-react";
-import LandingSection, { LegalUpdateItem } from "@/components/LandingSection";
-import EditorWorkspace from "@/components/EditorWorkspace";
-import AuthModal from "@/components/AuthModal";
-import { createClient } from "@/lib/supabase/client";
+import { FileSignature, ShieldCheck } from "lucide-react";
+import EditorWorkspace, { LegalUpdateItem } from "@/components/EditorWorkspace";
 
-export default function HomePage() {
-  const [view, setView] = useState<"landing" | "workspace">("landing");
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+const DEFAULT_LEGAL_UPDATES: LegalUpdateItem[] = [
+  {
+    id: "nd-30-2020",
+    code: "Nghị định 30/2020/NĐ-CP",
+    title: "Công tác văn thư và thể thức văn bản hành chính",
+    summary: "Quy định chuẩn trình bày, thẩm quyền ký, số ký hiệu và nơi nhận.",
+    system_type: "hanh-chinh",
+  },
+  {
+    id: "qd-dang-66",
+    code: "Quy định của Đảng",
+    title: "Thể thức và kỹ thuật trình bày văn bản của Đảng",
+    summary: "Áp dụng ký hiệu T/M, cách trình bày nơi nhận và lưu văn bản Đảng.",
+    system_type: "dang",
+  },
+];
+
+export default function DocumentStudioPage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [userName, setUserName] = useState<string | null>(null);
-
-  const [legalUpdates, setLegalUpdates] = useState<LegalUpdateItem[]>([]);
-  const [lastSynced, setLastSynced] = useState<string>(new Date().toISOString());
+  const [legalUpdates, setLegalUpdates] = useState<LegalUpdateItem[]>(
+    DEFAULT_LEGAL_UPDATES
+  );
 
   useEffect(() => {
-    // 1. Nạp danh sách văn bản pháp luật tự động cập nhật
-    fetch("/api/legal-updates")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.items) setLegalUpdates(data.items);
-        if (data.lastSynced) setLastSynced(data.lastSynced);
-      })
-      .catch(() => {});
+    let mounted = true;
 
-    // 2. Kiểm tra phiên đăng nhập Supabase (Google OAuth / Email)
-    const supabase = createClient();
-    if (!supabase) return;
+    async function loadUserSession() {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!url || !anonKey) return;
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setUserEmail(data.user.email || null);
-        setUserName(
-          data.user.user_metadata?.full_name || data.user.email?.split("@")[0] || "Cán bộ"
-        );
+      try {
+        const { createBrowserClient } = await import("@supabase/ssr");
+        const supabase = createBrowserClient(url, anonKey);
+        const { data } = await supabase.auth.getUser();
+        if (mounted && data.user?.email) {
+          setUserEmail(data.user.email);
+        }
+      } catch {
+        // Bỏ qua nếu chưa cấu hình Supabase để trang vẫn hoạt động độc lập
       }
-    });
+    }
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        setUserEmail(session.user.email || null);
-        setUserName(
-          session.user.user_metadata?.full_name ||
-            session.user.email?.split("@")[0] ||
-            "Cán bộ"
-        );
-      } else {
-        setUserEmail(null);
-        setUserName(null);
+    async function loadLegalUpdates() {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!url || !anonKey) return;
+
+      try {
+        const { createBrowserClient } = await import("@supabase/ssr");
+        const supabase = createBrowserClient(url, anonKey);
+        const { data, error } = await supabase
+          .from("legal_updates")
+          .select("id,title,code,summary,effective_date,system_type")
+          .limit(20);
+
+        if (mounted && !error && Array.isArray(data) && data.length > 0) {
+          setLegalUpdates(data);
+        }
+      } catch {
+        // Giữ danh sách mặc định nếu bảng chưa tồn tại
       }
-    });
+    }
+
+    void loadUserSession();
+    void loadLegalUpdates();
 
     return () => {
-      listener.subscription.unsubscribe();
+      mounted = false;
     };
   }, []);
 
-  const handleLogout = async () => {
-    const supabase = createClient();
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
-    setUserEmail(null);
-    setUserName(null);
-  };
-
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Thanh điều hướng trên cùng */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setView("landing")}
-              className="flex items-center gap-2.5 text-left"
-            >
-              <div className="h-9 w-9 rounded-xl bg-brand-700 text-white flex items-center justify-center shadow-sm">
-                <FileText className="h-5 w-5" />
-              </div>
-              <div>
-                <div className="text-sm sm:text-base font-extrabold text-slate-900 leading-none">
-                  Văn Bản Chuẩn <span className="text-brand-700">AI</span>
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Soạn thảo chuẩn thể thức công vụ
-                </div>
-              </div>
-            </button>
-
-            <nav className="hidden md:flex items-center gap-1 ml-6">
-              <button
-                onClick={() => setView("landing")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  view === "landing"
-                    ? "bg-red-50 text-brand-700"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <Home className="h-3.5 w-3.5" />
-                <span>Trang chủ & Văn bản mới</span>
-              </button>
-              <button
-                onClick={() => setView("workspace")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  view === "workspace"
-                    ? "bg-red-50 text-brand-700"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Không gian soạn thảo A4</span>
-              </button>
-            </nav>
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-brand-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <FileSignature className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                Trợ lý Soạn thảo Văn bản Hành chính &amp; Đảng
+              </h1>
+              <p className="text-[11px] text-slate-500 truncate hidden sm:block">
+                Đọc PDF/Word tại máy • Dựng đề cương bám sát căn cứ • Xuất A4 chuẩn thể thức
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {view === "landing" && (
-              <button
-                onClick={() => setView("workspace")}
-                className="hidden sm:inline-flex items-center rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-brand-800 transition"
-              >
-                Soạn văn bản ngay
-              </button>
-            )}
-
-            {userEmail ? (
-              <div className="flex items-center gap-2">
-                <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
-                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>{userName || userEmail}</span>
-                </div>
-                <button
-                  onClick={handleLogout}
-                  title="Đăng xuất"
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Đăng xuất</span>
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => setAuthModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition"
-              >
-                <LogIn className="h-3.5 w-3.5 text-brand-700" />
-                <span>Đăng nhập / Gmail</span>
-              </button>
-            )}
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-emerald-800 shrink-0">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Chế độ chuyên dụng</span>
           </div>
         </div>
       </header>
 
-      {/* Nội dung chính */}
       <main className="flex-1">
-        {view === "landing" ? (
-          <LandingSection
-            onStartWorkspace={() => setView("workspace")}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            legalUpdates={legalUpdates}
-            lastSynced={lastSynced}
-            userEmail={userEmail}
-          />
-        ) : (
-          <EditorWorkspace
-            legalUpdates={legalUpdates}
-            userEmail={userEmail}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+        <EditorWorkspace legalUpdates={legalUpdates} userEmail={userEmail} />
       </main>
-
-      {/* Hộp thoại Đăng nhập / Đăng ký bằng Gmail */}
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onDemoLogin={(email, name) => {
-          setUserEmail(email);
-          setUserName(name);
-          setView("workspace");
-        }}
-      />
     </div>
   );
 }

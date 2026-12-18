@@ -9,9 +9,7 @@ const GEMINI_MODELS = Array.from(
   new Set(
     [
       process.env.GEMINI_MODEL?.trim(),
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
-      "gemini-2.0-flash",
+      "gemini-3.8-flash",
     ].filter((m): m is string => Boolean(m))
   )
 );

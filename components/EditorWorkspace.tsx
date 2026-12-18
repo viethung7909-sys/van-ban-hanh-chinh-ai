@@ -23,6 +23,10 @@ import {
   Columns2,
   Eye,
   Highlighter,
+  Layers,
+  Mic,
+  FileSpreadsheet,
+  LayoutGrid,
 } from "lucide-react";
 import { SYSTEMS, SystemId } from "@/lib/docTemplates";
 
@@ -59,10 +63,12 @@ interface DetectedIssue {
   reason: string;
 }
 
+type ToolMode = "draft" | "aggregate" | "meeting" | "ocr";
+
 const NL = String.fromCharCode(10);
 const PARA_SEP = NL + NL;
 const ACCEPTED_FILE_TYPES =
-  ".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.txt,.md,.html,.csv";
+  ".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.txt,.md,.html,.csv,.mp3,.wav,.m4a";
 
 function formatDocNumberBySystem(sysId: SystemId, code: string): string {
   return sysId === "dang" ? `798-${code}/TU` : `125/${code}-VP`;
@@ -136,7 +142,7 @@ function parseApiResponseSafely(rawText: string): {
       return { data: parsed as Record<string, unknown>, plainError: null };
     }
   } catch {
-    // Phản hồi không phải JSON hợp lệ
+    // Không phải JSON hợp lệ
   }
 
   const compact = trimmed.replace(/\s+/g, " ").slice(0, 180);
@@ -144,14 +150,14 @@ function parseApiResponseSafely(rawText: string): {
     return {
       data: null,
       plainError:
-        "Máy chủ gặp sự cố xử lý tệp (có thể do tệp PDF lớn hoặc quá thời gian chờ).",
+        "Máy chủ gặp sự cố xử lý tệp (có thể do tệp lớn hoặc quá thời gian chờ).",
     };
   }
   if (/request entity too large|413/i.test(compact)) {
     return {
       data: null,
       plainError:
-        "Dung lượng tệp tải lên vượt giới hạn của máy chủ. Hãy nén PDF hoặc chụp ảnh các trang chính.",
+        "Dung lượng tệp tải lên vượt giới hạn của máy chủ. Hãy nén PDF hoặc chia nhỏ nội dung.",
     };
   }
   return {
@@ -168,15 +174,16 @@ async function extractViaGeminiApi(
     docTypeName?: string;
     systemName?: string;
     contextText?: string;
+    toolMode?: ToolMode;
   }
 ): Promise<string> {
   const mode = options?.mode || "extract";
   if (mode === "synthesize_report") {
     onProgress?.(
-      `AI đang phân tích tài liệu căn cứ và soạn dự thảo ${options?.docTypeName || "văn bản"} phù hợp...`
+      `AI đang đọc tài liệu căn cứ và dựng đề cương/dự thảo "${options?.docTypeName || "văn bản"}" bám sát nội dung gốc...`
     );
   } else if (file) {
-    onProgress?.(`Đang dùng AI đọc & nhận diện nội dung từ "${file.name}"...`);
+    onProgress?.(`Đang bóc tách nội dung từ "${file.name}"...`);
   }
 
   const formData = new FormData();
@@ -186,6 +193,7 @@ async function extractViaGeminiApi(
   formData.append("mode", mode);
   if (options?.docTypeName) formData.append("docTypeName", options.docTypeName);
   if (options?.systemName) formData.append("systemName", options.systemName);
+  if (options?.toolMode) formData.append("toolMode", options.toolMode);
   if (options?.contextText) formData.append("contextText", options.contextText);
 
   const response = await fetch("/api/extract-document", {
@@ -212,8 +220,7 @@ async function extractViaGeminiApi(
   const quotaExceeded = Boolean(payload && payload.quotaExceeded);
   const highDemand = Boolean(payload && payload.highDemand);
 
-  const errMsg =
-    payloadError || plainError || "Không đọc được tài liệu qua AI.";
+  const errMsg = payloadError || plainError || "Không gọi được AI API.";
 
   const isImage =
     file &&
@@ -227,7 +234,7 @@ async function extractViaGeminiApi(
     (quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg))
   ) {
     onProgress?.(
-      "API tạm hết hạn mức — đang chuyển sang OCR tiếng Việt trực tiếp trên máy..."
+      "Đang dùng OCR tiếng Việt trực tiếp trên máy cho ảnh chụp..."
     );
     const Tesseract = await import("tesseract.js");
     const { data } = await Tesseract.recognize(file, "vie+eng");
@@ -239,13 +246,13 @@ async function extractViaGeminiApi(
 
   if (highDemand || /high demand|503|overloaded/i.test(errMsg)) {
     throw new Error(
-      "Máy chủ AI hiện quá tải tạm thời — hệ thống tự phân tích cấu trúc tài liệu tại máy để dựng dự thảo."
+      "Máy chủ AI đang bận — tự động dựng đề cương bám sát tài liệu tại máy."
     );
   }
 
   if (quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg)) {
     throw new Error(
-      "API hiện báo hết hạn mức — hệ thống tự phân tích cấu trúc tài liệu tại máy để dựng dự thảo."
+      "API tạm giới hạn — tự động dựng đề cương bám sát tài liệu tại máy."
     );
   }
 
@@ -340,7 +347,6 @@ function analyzeAndNormalizeText(
 
   const commonTypos: Array<[RegExp, string, string]> = [
     [/\bthưc hiện\b/gi, "thực hiện", "Lỗi chính tả dấu thanh"],
-    [/\bkhẩn trương\b/gi, "khẩn trương", "Kiểm tra từ ngữ hành chính"],
     [/\bđề xuất\b/gi, "đề xuất", "Chuẩn từ ngữ công vụ"],
     [/\bchỉ đạo\b/gi, "chỉ đạo", "Chuẩn từ ngữ công vụ"],
     [/\btrách nhiệm\b/gi, "trách nhiệm", "Kiểm tra chính tả"],
@@ -427,33 +433,37 @@ function extractDocumentCitations(rawContext: string): string[] {
     const line = `Căn cứ ${kind} số ${num}${datePart}${orgPart};`;
     if (
       !citations.some(
-        (c) => c.toLowerCase().includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
+        (c) =>
+          c.toLowerCase().includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
       )
     ) {
       citations.push(line);
     }
-    if (citations.length >= 5) break;
+    if (citations.length >= 6) break;
   }
 
-  const standaloneNumMatch = rawContext.match(
-    /Số\s*:?\s*([0-9]+\/[0-9A-Za-zÀ-ỹ\-]+)/i
-  );
-  if (citations.length === 0 && standaloneNumMatch) {
-    const topicMatch = rawContext.match(/V\/v\s+([^\n]{6,120})/i);
-    citations.push(
-      `Căn cứ Văn bản số ${standaloneNumMatch[1]}${
-        topicMatch ? ` về việc ${topicMatch[1].trim()}` : ""
-      };`
+  if (citations.length === 0) {
+    const standaloneNumMatch = rawContext.match(
+      /Số\s*:?\s*([0-9]+\/[0-9A-Za-zÀ-ỹ\-]+)/i
     );
+    if (standaloneNumMatch) {
+      const topicMatch = rawContext.match(/V\/v\s+([^\n]{6,120})/i);
+      citations.push(
+        `Căn cứ Văn bản số ${standaloneNumMatch[1]}${
+          topicMatch ? ` về việc ${topicMatch[1].trim()}` : ""
+        };`
+      );
+    }
   }
 
   return citations;
 }
 
-function buildDynamicDraftFromDocument(
+function buildGroundedOutlineDraft(
   targetDoc: DocTypeOption,
   rawContext: string,
-  targetSysId: SystemId
+  targetSysId: SystemId,
+  toolMode: ToolMode
 ): {
   subjectLine: string;
   basesLines: string[];
@@ -465,14 +475,14 @@ function buildDynamicDraftFromDocument(
     .map((l) => l.trim())
     .filter((l) => l.length >= 4 && !isBoilerplateOrBannerLine(l));
 
-  const extractedCitations = extractDocumentCitations(rawContext);
+  const citations = extractDocumentCitations(rawContext);
   const basesLines =
-    extractedCitations.length > 0
+    citations.length > 0
       ? [
-          ...extractedCitations,
-          "Căn cứ tình hình thực tế triển khai thực hiện nhiệm vụ tại cơ quan, đơn vị;",
+          ...citations,
+          "Căn cứ tình hình thực tế triển khai nhiệm vụ tại cơ quan, đơn vị;",
         ]
-      : ["Căn cứ nội dung văn bản chỉ đạo và tình hình thực tế tại cơ quan, đơn vị;"];
+      : ["Căn cứ tài liệu căn cứ đã tiếp nhận và tình hình thực tế tại đơn vị;"];
 
   const vvLine = lines.find((l) => /^V\/v\s+/i.test(l));
   const headingTopic = lines.find(
@@ -483,13 +493,39 @@ function buildDynamicDraftFromDocument(
   );
   const rawTopic = vvLine
     ? vvLine.replace(/^V\/v\s+/i, "").trim()
-    : headingTopic || "triển khai thực hiện các nhiệm vụ theo tài liệu căn cứ";
-
+    : headingTopic || "thực hiện các nhiệm vụ theo tài liệu căn cứ";
   const cleanTopic =
     rawTopic.length > 125 ? `${rawTopic.slice(0, 122).trim()}...` : rawTopic;
 
+  if (toolMode === "meeting") {
+    const subjectLine = `Biên bản cuộc họp: ${cleanTopic}`;
+    const meetingItems = lines.slice(0, 8).map((l, idx) => {
+      const clean = l.replace(/^[-+*•\d.)]+\s*/, "").trim();
+      return `${idx + 1}. ${clean} — Ý kiến phát biểu / Kết luận: [...].`;
+    });
+    return {
+      subjectLine,
+      basesLines,
+      bodyDraft: [
+        "I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN",
+        "- Thời gian: [...]; Địa điểm: [...].",
+        "- Chủ trì: [...]; Thư ký: [...]; Thành phần tham dự: [...].",
+        "II. NỘI DUNG LÀM VIỆC VÀ KẾT LUẬN",
+        ...(meetingItems.length > 0
+          ? meetingItems
+          : ["1. Nội dung cuộc họp: [...]; Kết luận: [...]."]),
+        "Cuộc họp kết thúc vào lúc [...] cùng ngày./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã dựng khung Biên bản cuộc họp bám sát nội dung tài liệu/ghi chú và chừa ô [...] điền thông tin phiên họp.",
+    };
+  }
+
   const docUpper = targetDoc.name.toUpperCase();
-  const isReport = targetDoc.code === "BC" || docUpper.includes("BÁO CÁO");
+  const isReport =
+    toolMode === "aggregate" ||
+    targetDoc.code === "BC" ||
+    docUpper.includes("BÁO CÁO");
   const isPlan = targetDoc.code === "KH" || docUpper.includes("KẾ HOẠCH");
   const isSubmission = targetDoc.code === "TTr" || docUpper.includes("TỜ TRÌNH");
 
@@ -505,7 +541,7 @@ function buildDynamicDraftFromDocument(
   } else if (isPlan) {
     subjectLine = /^kế hoạch\b/i.test(cleanTopic)
       ? cleanTopic
-      : `Kế hoạch triển khai thực hiện ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
+      : `Kế hoạch triển khai ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
   } else if (isSubmission) {
     subjectLine = /^tờ trình\b/i.test(cleanTopic)
       ? cleanTopic
@@ -516,13 +552,13 @@ function buildDynamicDraftFromDocument(
       : `V/v ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
   }
 
-  interface DocSection {
+  interface OutlineGroup {
     title: string;
-    items: string[];
+    entries: string[];
   }
 
-  const sections: DocSection[] = [];
-  let currentSec: DocSection | null = null;
+  const groups: OutlineGroup[] = [];
+  let activeGroup: OutlineGroup | null = null;
 
   for (const line of lines) {
     if (
@@ -533,122 +569,114 @@ function buildDynamicDraftFromDocument(
       continue;
     }
 
-    const isMajorHeading =
+    const isMajor =
       /^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/.test(line) ||
       /^Phần\s+(I|II|III|IV|V|\d+)/i.test(line);
 
-    if (isMajorHeading) {
-      currentSec = {
+    if (isMajor) {
+      activeGroup = {
         title: line.replace(/^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/, "").trim(),
-        items: [],
+        entries: [],
       };
-      sections.push(currentSec);
+      groups.push(activeGroup);
       continue;
     }
 
-    const cleanedItem = line
+    const cleaned = line
       .replace(/^[-+*•]+\s*/, "")
       .replace(/^\d+[.)]\s*/, "")
       .trim();
+    if (cleaned.length < 8) continue;
 
-    if (cleanedItem.length < 10) continue;
-
-    if (!currentSec) {
-      currentSec = {
-        title: "CÁC NỘI DUNG, NHIỆM VỤ TRỌNG TÂM THEO TÀI LIỆU",
-        items: [],
+    if (!activeGroup) {
+      activeGroup = {
+        title: "CÁC NỘI DUNG, NHIỆM VỤ VÀ CHỈ TIÊU THEO TÀI LIỆU CĂN CỨ",
+        entries: [],
       };
-      sections.push(currentSec);
+      groups.push(activeGroup);
     }
 
-    const dupKey = cleanedItem.toLowerCase().slice(0, 42);
+    const sig = cleaned.toLowerCase().slice(0, 44);
     if (
-      !currentSec.items.some((x) => x.toLowerCase().slice(0, 42) === dupKey) &&
-      currentSec.items.length < 12
+      !activeGroup.entries.some((e) => e.toLowerCase().slice(0, 44) === sig) &&
+      activeGroup.entries.length < 15
     ) {
-      currentSec.items.push(cleanedItem);
+      activeGroup.entries.push(cleaned);
     }
   }
 
-  const validSections = sections.filter((s) => s.items.length > 0).slice(0, 6);
-  const totalExtractedItems = validSections.reduce(
-    (acc, s) => acc + s.items.length,
-    0
-  );
-
-  const romanNumerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
-  const bodyBlocks: string[] = [];
+  const validGroups = groups.filter((g) => g.entries.length > 0).slice(0, 6);
+  const countEntries = validGroups.reduce((s, g) => s + g.entries.length, 0);
+  const romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+  const blocks: string[] = [];
 
   if (isReport) {
-    bodyBlocks.push(
-      "Thực hiện các văn bản chỉ đạo nêu trên, cơ quan, đơn vị báo cáo kết quả triển khai thực hiện với các nội dung cụ thể sau (bổ sung số liệu thực tế vào các mục [...]):"
+    blocks.push(
+      "Căn cứ tài liệu giao nhiệm vụ và tình hình thực tiễn, đơn vị báo cáo kết quả thực hiện theo đúng các nội dung, chỉ tiêu được giao (bổ sung số liệu thực tế vào các ô [...]):"
     );
-    validSections.forEach((sec, idx) => {
-      bodyBlocks.push(`${romanNumerals[idx]}. ${sec.title.toUpperCase()}`);
-      sec.items.forEach((item, itemIdx) => {
-        const cleanItem = item.replace(/[.。]+$/, "");
-        bodyBlocks.push(
-          `${itemIdx + 1}. ${cleanItem}: Kết quả thực hiện đạt [...]; tiến độ/mức độ hoàn thành [...].`
+    validGroups.forEach((grp, idx) => {
+      blocks.push(`${romans[idx]}. ${grp.title.toUpperCase()}`);
+      grp.entries.forEach((entry, eIdx) => {
+        blocks.push(
+          `${eIdx + 1}. ${entry.replace(/[.。]+$/, "")}: Kết quả đạt [...]; tỷ lệ/tiến độ [...].`
         );
       });
     });
-    const nextIdx = validSections.length;
-    bodyBlocks.push(
-      `${romanNumerals[nextIdx] || "IV"}. ĐÁNH GIÁ CHUNG, TỒN TẠI VÀ GIẢI PHÁP`
+    const tailIdx = validGroups.length;
+    blocks.push(
+      `${romans[tailIdx] || "IV"}. ĐIỂM NỔI BẬT, TỒN TẠI, NGUYÊN NHÂN VÀ GIẢI PHÁP`
     );
-    bodyBlocks.push(
-      "- Kết quả nổi bật, cách làm hiệu quả tại đơn vị: [...]."
+    blocks.push("- Kết quả nổi bật, mô hình/cách làm hiệu quả: [...].");
+    blocks.push(
+      "- Chỉ tiêu/nhiệm vụ chưa đạt hoặc chưa hoàn thành và nguyên nhân: [...]."
     );
-    bodyBlocks.push(
-      "- Nhiệm vụ/chỉ tiêu chưa hoàn thành và nguyên nhân (khách quan, chủ quan): [...]."
-    );
-    bodyBlocks.push(
-      "- Giải pháp trọng tâm, lộ trình khắc phục và kiến nghị, đề xuất trong thời gian tới: [...]./."
+    blocks.push(
+      "- Giải pháp trọng tâm, lộ trình hoàn thành và kiến nghị, đề xuất: [...]./."
     );
   } else if (isPlan) {
-    bodyBlocks.push("I. MỤC ĐÍCH, YÊU CẦU");
-    bodyBlocks.push(
-      `1. Mục đích: Tổ chức triển khai thực hiện nghiêm túc, hiệu quả các nội dung liên quan đến ${cleanTopic.toLowerCase()} với mục tiêu cụ thể [...].`
+    blocks.push("I. MỤC ĐÍCH, YÊU CẦU");
+    blocks.push(
+      `1. Mục đích: Tổ chức triển khai thực hiện nghiêm túc, đồng bộ các nội dung về ${cleanTopic.toLowerCase()} với chỉ tiêu/yêu cầu [...].`
     );
-    bodyBlocks.push(
-      "2. Yêu cầu: Bảo đảm tiến độ, chất lượng, phân công rõ trách nhiệm từng bộ phận, cá nhân chủ trì và phối hợp."
+    blocks.push(
+      "2. Yêu cầu: Bám sát nội dung chỉ đạo, phân công rõ đầu mối chủ trì, phối hợp, thời hạn và báo cáo kết quả."
     );
-    bodyBlocks.push("II. NỘI DUNG VÀ NHIỆM VỤ TRIỂN KHAI");
-    let seq = 1;
-    validSections.forEach((sec) => {
-      bodyBlocks.push(`* Nhóm nội dung: ${sec.title}`);
-      sec.items.forEach((item) => {
-        bodyBlocks.push(
-          `${seq++}. ${item.replace(/[.。]+$/, "")} — Đơn vị chủ trì: [...]; Thời gian hoàn thành: [...].`
+    blocks.push("II. NỘI DUNG, NHIỆM VỤ VÀ LỘ TRÌNH THỰC HIỆN");
+    let stt = 1;
+    validGroups.forEach((grp) => {
+      blocks.push(`* Nhóm nội dung: ${grp.title}`);
+      grp.entries.forEach((entry) => {
+        blocks.push(
+          `${stt++}. ${entry.replace(/[.。]+$/, "")} — Đơn vị chủ trì: [...]; Thời gian/chỉ tiêu: [...].`
         );
       });
     });
-    bodyBlocks.push("III. TỔ CHỨC THỰC HIỆN");
-    bodyBlocks.push(
-      "Các bộ phận chuyên môn căn cứ Kế hoạch này xây dựng tiến độ chi tiết, định kỳ báo cáo kết quả về [...] trước ngày [...]./."
+    blocks.push("III. TỔ CHỨC THỰC HIỆN");
+    blocks.push(
+      "Các cơ quan, đơn vị, bộ phận liên quan tổ chức thực hiện và tổng hợp báo cáo kết quả về [...] trước ngày [...]./."
     );
   } else {
-    bodyBlocks.push(
-      `Căn cứ nội dung tài liệu liên quan đến ${cleanTopic.toLowerCase()}, cơ quan, đơn vị triển khai/đề nghị thực hiện các nội dung trọng tâm sau (bổ sung thông tin, số liệu cụ thể tại [...]):`
+    blocks.push(
+      `Căn cứ nội dung tài liệu về ${cleanTopic.toLowerCase()}, đơn vị triển khai/đề nghị thực hiện các nội dung trọng tâm sau (điền thông tin, số liệu cụ thể tại [...]):`
     );
-    validSections.forEach((sec, idx) => {
-      bodyBlocks.push(`${romanNumerals[idx]}. ${sec.title.toUpperCase()}`);
-      sec.items.forEach((item, itemIdx) => {
-        bodyBlocks.push(
-          `${itemIdx + 1}. ${item.replace(/[.。]+$/, "")} (Chi tiết/số liệu/thời hạn: [...]).`
+    validGroups.forEach((grp, idx) => {
+      blocks.push(`${romans[idx]}. ${grp.title.toUpperCase()}`);
+      grp.entries.forEach((entry, eIdx) => {
+        blocks.push(
+          `${eIdx + 1}. ${entry.replace(/[.。]+$/, "")} (Nội dung/số liệu/thời hạn: [...]).`
         );
       });
     });
-    bodyBlocks.push(
-      "Đề nghị các cơ quan, đơn vị, bộ phận liên quan quan tâm phối hợp, tổ chức thực hiện bảo đảm tiến độ và chất lượng quy định./."
+    blocks.push(
+      "Đề nghị các cơ quan, đơn vị, bộ phận liên quan phối hợp thực hiện đúng quy định./."
     );
   }
 
   return {
     subjectLine,
     basesLines,
-    bodyDraft: bodyBlocks.join(PARA_SEP),
-    summaryNote: `Đã phân tích tài liệu (${validSections.length} nhóm mục, ${totalExtractedItems} nội dung/chỉ tiêu) và dựng dự thảo ${targetDoc.name} phù hợp kèm chỗ điền số liệu [...].`,
+    bodyDraft: blocks.join(PARA_SEP),
+    summaryNote: `Đã dựng đề cương & dự thảo ${targetDoc.name} bám sát ${validGroups.length} nhóm mục (${countEntries} nội dung/chỉ tiêu) từ tài liệu căn cứ, chừa ô [...] điền số liệu.`,
   };
 }
 
@@ -657,6 +685,7 @@ export default function EditorWorkspace({
   userEmail = null,
   onOpenAuth,
 }: EditorWorkspaceProps) {
+  const [toolMode, setToolMode] = useState<ToolMode>("draft");
   const [systemId, setSystemId] = useState<SystemId>("hanh-chinh");
   const currentSystem = SYSTEMS[systemId];
   const isPartySystem = systemId === "dang";
@@ -744,28 +773,30 @@ export default function EditorWorkspace({
   const buildFromReferenceText = async (
     targetDoc: DocTypeOption,
     contextText: string,
-    targetSysId: SystemId
+    targetSysId: SystemId,
+    activeMode: ToolMode = toolMode
   ) => {
     const cleanContext = cleanExtractedLines(contextText);
     if (!cleanContext) {
       setDocAutoNotice(
-        `Chưa có nội dung văn bản căn cứ để phân tích. Hãy dán nội dung hoặc tải tệp/ảnh rõ chữ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
+        `Chưa có nội dung văn bản căn cứ. Hãy tải tệp/ảnh hoặc dán nội dung căn cứ trước khi bấm "Tạo ${targetDoc.name} từ căn cứ".`
       );
       return;
     }
 
-    const dynamicLocal = buildDynamicDraftFromDocument(
+    const grounded = buildGroundedOutlineDraft(
       targetDoc,
       cleanContext,
-      targetSysId
+      targetSysId,
+      activeMode
     );
 
     if (localOnlyMode) {
-      setSubject(dynamicLocal.subjectLine);
-      setBasesText(dynamicLocal.basesLines.join(NL));
-      setOriginalSnapshot(dynamicLocal.bodyDraft);
-      setBodyText(dynamicLocal.bodyDraft);
-      setDocAutoNotice(dynamicLocal.summaryNote);
+      setSubject(grounded.subjectLine);
+      setBasesText(grounded.basesLines.join(NL));
+      setOriginalSnapshot(grounded.bodyDraft);
+      setBodyText(grounded.bodyDraft);
+      setDocAutoNotice(grounded.summaryNote);
       return;
     }
 
@@ -773,8 +804,14 @@ export default function EditorWorkspace({
     try {
       const aiDraft = await extractViaGeminiApi(null, setDocAutoNotice, {
         mode: "synthesize_report",
-        docTypeName: targetDoc.name,
+        docTypeName:
+          activeMode === "meeting"
+            ? "BIÊN BẢN CUỘC HỌP"
+            : activeMode === "aggregate"
+            ? "BÁO CÁO TỔNG HỢP"
+            : targetDoc.name,
         systemName: SYSTEMS[targetSysId].name,
+        toolMode: activeMode,
         contextText: cleanContext.slice(0, 18000),
       });
 
@@ -813,11 +850,11 @@ export default function EditorWorkspace({
           );
         }
 
-        if (extractedBases.length > 0) {
-          setBasesText(extractedBases.join(NL));
-        } else {
-          setBasesText(dynamicLocal.basesLines.join(NL));
-        }
+        setBasesText(
+          extractedBases.length > 0
+            ? extractedBases.join(NL)
+            : grounded.basesLines.join(NL)
+        );
 
         const finalBody =
           remainingBlocks.length > 0
@@ -827,27 +864,67 @@ export default function EditorWorkspace({
         setOriginalSnapshot(finalBody);
         setBodyText(finalBody);
         setDocAutoNotice(
-          `AI đã phân tích toàn bộ tài liệu căn cứ và soạn dự thảo ${targetDoc.name} tương ứng (kèm chỗ trống [...] để bổ sung số liệu).`
+          `AI đã dựng đề cương & dự thảo bám sát tài liệu căn cứ (kèm ô [...] để bổ sung số liệu).`
         );
       } else {
-        setSubject(dynamicLocal.subjectLine);
-        setBasesText(dynamicLocal.basesLines.join(NL));
-        setOriginalSnapshot(dynamicLocal.bodyDraft);
-        setBodyText(dynamicLocal.bodyDraft);
-        setDocAutoNotice(dynamicLocal.summaryNote);
+        setSubject(grounded.subjectLine);
+        setBasesText(grounded.basesLines.join(NL));
+        setOriginalSnapshot(grounded.bodyDraft);
+        setBodyText(grounded.bodyDraft);
+        setDocAutoNotice(grounded.summaryNote);
       }
     } catch (err) {
-      setSubject(dynamicLocal.subjectLine);
-      setBasesText(dynamicLocal.basesLines.join(NL));
-      setOriginalSnapshot(dynamicLocal.bodyDraft);
-      setBodyText(dynamicLocal.bodyDraft);
+      setSubject(grounded.subjectLine);
+      setBasesText(grounded.basesLines.join(NL));
+      setOriginalSnapshot(grounded.bodyDraft);
+      setBodyText(grounded.bodyDraft);
       setDocAutoNotice(
-        `${dynamicLocal.summaryNote}${
+        `${grounded.summaryNote}${
           err instanceof Error ? ` (${err.message})` : ""
         }`
       );
     } finally {
       setIsReadingFile(false);
+    }
+  };
+
+  const handleSelectToolMode = (nextMode: ToolMode) => {
+    setToolMode(nextMode);
+    if (nextMode === "aggregate") {
+      const bcDoc = availableDocTypes.find((d) => d.code === "BC");
+      if (bcDoc) setDocTypeId(bcDoc.id);
+      setDocAutoNotice(
+        "Chế độ Báo cáo tổng hợp: Tải nhiều tệp của các bộ phận để gom thành báo cáo thống nhất."
+      );
+      if (cleanExtractedLines(referenceDocs).length > 0) {
+        void buildFromReferenceText(
+          bcDoc || currentDocType,
+          referenceDocs,
+          systemId,
+          nextMode
+        );
+      }
+    } else if (nextMode === "meeting") {
+      setDocAutoNotice(
+        "Chế độ Thư ký cuộc họp: Tải file ghi âm/ghi chú hoặc dán nội dung buổi họp để dựng biên bản."
+      );
+      if (cleanExtractedLines(referenceDocs).length > 0) {
+        void buildFromReferenceText(
+          currentDocType,
+          referenceDocs,
+          systemId,
+          nextMode
+        );
+      }
+    } else if (nextMode === "ocr") {
+      setActiveRightTab("audit");
+      setDocAutoNotice(
+        "Chế độ Scan / PDF / Ảnh sang văn bản: Tải tệp scan, PDF hoặc ảnh chụp để bóc tách và sửa lỗi."
+      );
+    } else {
+      setDocAutoNotice(
+        "Chế độ Soạn thảo bám sát căn cứ: Chọn loại văn bản và tải tài liệu căn cứ để dựng đề cương/dự thảo."
+      );
     }
   };
 
@@ -863,7 +940,7 @@ export default function EditorWorkspace({
     setBasesText((firstDoc.defaultBases || []).join(NL));
 
     if (cleanExtractedLines(referenceDocs).length > 0) {
-      void buildFromReferenceText(firstDoc, referenceDocs, newSys);
+      void buildFromReferenceText(firstDoc, referenceDocs, newSys, toolMode);
     } else {
       const defaultBody = (firstDoc.defaultBody || []).join(PARA_SEP);
       setOriginalSnapshot(defaultBody);
@@ -891,7 +968,7 @@ export default function EditorWorkspace({
       setSubject(found.defaultSubject);
       setBasesText((found.defaultBases || []).join(NL));
       if (cleanExtractedLines(referenceDocs).length > 0) {
-        void buildFromReferenceText(found, referenceDocs, systemId);
+        void buildFromReferenceText(found, referenceDocs, systemId, toolMode);
       } else {
         const nextBody = (found.defaultBody || []).join(PARA_SEP);
         setOriginalSnapshot(nextBody);
@@ -959,11 +1036,11 @@ export default function EditorWorkspace({
         if (text) {
           chunks.push(`[Tài liệu: ${f.name}]${NL}${text}`);
         } else {
-          setDocAutoNotice(`Không tìm thấy nội dung chữ trong tệp "${f.name}".`);
+          setDocAutoNotice(`Không trích xuất được chữ từ "${f.name}".`);
         }
       } catch (err) {
         setDocAutoNotice(
-          err instanceof Error ? err.message : `Không đọc được tệp "${f.name}".`
+          err instanceof Error ? err.message : `Lỗi khi đọc tệp "${f.name}".`
         );
       }
     }
@@ -978,7 +1055,12 @@ export default function EditorWorkspace({
     setIsReadingFile(false);
 
     if (cleanExtractedLines(mergedContext).length > 0) {
-      await buildFromReferenceText(currentDocType, mergedContext, systemId);
+      await buildFromReferenceText(
+        currentDocType,
+        mergedContext,
+        systemId,
+        toolMode
+      );
     }
     e.target.value = "";
   };
@@ -1226,8 +1308,131 @@ export default function EditorWorkspace({
   };
 
   return (
-    <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm mb-4">
+    <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="h-4 w-4 text-brand-700" />
+            <span className="text-xs font-bold text-slate-800">
+              Bạn cần xử lý công việc hành chính nào hôm nay?
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLocalOnlyMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                localOnlyMode
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                  : "bg-blue-50 border-blue-200 text-blue-800"
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>
+                {localOnlyMode ? "Xử lý tại máy" : "AI bám sát tài liệu gốc"}
+              </span>
+            </button>
+
+            {userEmail ? (
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                <UserCheck className="h-3.5 w-3.5" />
+                <span>{userEmail}</span>
+              </span>
+            ) : (
+              onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>Đăng nhập</span>
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={handleExportWord}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700 transition"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Tải Word A4 (.doc)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-900 transition"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>In / PDF A4</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {[
+            {
+              id: "draft" as ToolMode,
+              title: "Soạn thảo bám căn cứ",
+              desc: "Dựng đề cương & dự thảo sát tài liệu gửi lên",
+              icon: FileText,
+            },
+            {
+              id: "aggregate" as ToolMode,
+              title: "Báo cáo tổng hợp",
+              desc: "Gom nhiều báo cáo bộ phận thành bản chung",
+              icon: Layers,
+            },
+            {
+              id: "meeting" as ToolMode,
+              title: "Thư ký biên bản họp",
+              desc: "Dựng biên bản từ ghi chú / ghi âm / tài liệu",
+              icon: Mic,
+            },
+            {
+              id: "ocr" as ToolMode,
+              title: "Scan / PDF sang văn bản",
+              desc: "Bóc chữ từ PDF, ảnh scan & rà soát lỗi",
+              icon: FileSpreadsheet,
+            },
+          ].map((card) => {
+            const Icon = card.icon;
+            const active = toolMode === card.id;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => handleSelectToolMode(card.id)}
+                className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition ${
+                  active
+                    ? "border-brand-600 bg-red-50/70 text-brand-900 shadow-2xs"
+                    : "border-slate-200 bg-slate-50/60 hover:bg-slate-100/80 text-slate-700"
+                }`}
+              >
+                <div
+                  className={`p-2 rounded-lg shrink-0 ${
+                    active
+                      ? "bg-brand-700 text-white"
+                      : "bg-white text-slate-600 border border-slate-200"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate">{card.title}</div>
+                  <div className="text-[10.5px] text-slate-500 line-clamp-1 mt-0.5">
+                    {card.desc}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm mb-3">
         <div className="flex flex-wrap items-center gap-2">
           {(Object.keys(SYSTEMS) as SystemId[]).map((sysKey) => {
             const sys = SYSTEMS[sysKey];
@@ -1237,7 +1442,7 @@ export default function EditorWorkspace({
                 key={sysKey}
                 type="button"
                 onClick={() => handleSwitchSystem(sysKey)}
-                className={`px-4 py-2 rounded-xl text-left transition border ${
+                className={`px-3.5 py-1.5 rounded-xl text-left transition border ${
                   active
                     ? "bg-brand-700 text-white border-brand-700 shadow-sm"
                     : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
@@ -1265,81 +1470,27 @@ export default function EditorWorkspace({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setLocalOnlyMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              localOnlyMode
-                ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                : "bg-blue-50 border-blue-200 text-blue-800"
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>
-              {localOnlyMode ? "Xử lý tại máy" : "AI phân tích & soạn động"}
-            </span>
-          </button>
-
-          {userEmail ? (
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-800">
-              <UserCheck className="h-3.5 w-3.5" />
-              <span>{userEmail}</span>
-            </span>
-          ) : (
-            onOpenAuth && (
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                <span>Đăng nhập</span>
-              </button>
-            )
-          )}
-
-          <button
-            type="button"
-            onClick={handleExportWord}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 transition"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Tải file Word A4 (.doc)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-900 transition"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>In / Lưu PDF A4</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100/90 px-3.5 py-2 rounded-xl border border-slate-200 mb-5 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-bold text-slate-700 mr-1">Chế độ đối chiếu:</span>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-bold text-slate-700 mr-1">Đối chiếu:</span>
           <button
             type="button"
             onClick={() => setCanvasViewMode("highlight")}
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
               canvasViewMode === "highlight"
-                ? "bg-amber-400 text-slate-950 shadow-xs"
-                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                ? "bg-amber-400 text-slate-950"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
             }`}
           >
             <Highlighter className="h-3.5 w-3.5" />
-            <span>Bản gốc - tô lỗi ({analysisResult.issues.length})</span>
+            <span>Tô lỗi ({analysisResult.issues.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setCanvasViewMode("clean")}
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
               canvasViewMode === "clean"
-                ? "bg-brand-700 text-white shadow-xs"
-                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                ? "bg-brand-700 text-white"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
             }`}
           >
             <Eye className="h-3.5 w-3.5" />
@@ -1350,17 +1501,13 @@ export default function EditorWorkspace({
             onClick={() => setCanvasViewMode("compare")}
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
               canvasViewMode === "compare"
-                ? "bg-slate-800 text-white shadow-xs"
-                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                ? "bg-slate-800 text-white"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
             }`}
           >
             <Columns2 className="h-3.5 w-3.5" />
-            <span>Đặt cạnh nhau</span>
+            <span>So sánh</span>
           </button>
-        </div>
-
-        <div className="text-[11px] text-slate-600">
-          Tự động phân tích từng tài liệu tải lên &amp; loại văn bản đang chọn để dựng dự thảo phù hợp.
         </div>
       </div>
 
@@ -1425,7 +1572,7 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 max-h-[220px] overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-0.5">
               {availableDocTypes.map((dt) => (
                 <button
                   key={dt.id}
@@ -1446,10 +1593,91 @@ export default function EditorWorkspace({
             </div>
           </div>
 
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 text-brand-700" />
+                <span>2. Tài liệu căn cứ &amp; Đề cương</span>
+              </h3>
+              <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200 transition">
+                <Upload className="h-3 w-3 text-brand-700" />
+                <span>{isReadingFile ? "Đang xử lý..." : "Tải tệp / Ảnh"}</span>
+                <input
+                  type="file"
+                  multiple
+                  disabled={isReadingFile}
+                  accept={ACCEPTED_FILE_TYPES}
+                  onChange={handleUploadReferenceFiles}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {uploadedFileNames.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {uploadedFileNames.map((fn, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center rounded bg-red-50 px-2 py-0.5 text-[10px] font-medium text-brand-800"
+                  >
+                    {fn}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <textarea
+              rows={5}
+              value={referenceDocs}
+              onChange={(e) => setReferenceDocs(e.target.value)}
+              placeholder="Dán nội dung văn bản căn cứ / đề cương / ghi chú họp hoặc tải tệp .docx, .pdf, .txt, ảnh chụp rõ chữ..."
+              className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={isReadingFile}
+                onClick={() =>
+                  void buildFromReferenceText(
+                    currentDocType,
+                    referenceDocs,
+                    systemId,
+                    toolMode
+                  )
+                }
+                className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-60 transition"
+              >
+                Tạo {currentDocType.name} từ căn cứ
+              </button>
+
+              {(referenceDocs.trim() || uploadedFileNames.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReferenceDocs("");
+                    setUploadedFileNames([]);
+                    setDocAutoNotice(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-[11px] text-slate-600 hover:text-red-600 hover:bg-red-50 transition"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Xóa</span>
+                </button>
+              )}
+            </div>
+
+            {docAutoNotice && (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 leading-relaxed">
+                {docAutoNotice}
+              </div>
+            )}
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
               <Building2 className="h-3.5 w-3.5 text-brand-700" />
-              <span>2. Thông tin ban hành</span>
+              <span>3. Thông tin ban hành</span>
             </h3>
 
             {!isPartySystem && (
@@ -1503,7 +1731,7 @@ export default function EditorWorkspace({
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Trích yếu (không bắt buộc)
+                Trích yếu
               </label>
               <textarea
                 rows={2}
@@ -1536,86 +1764,6 @@ export default function EditorWorkspace({
                 />
               </div>
             </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <FileText className="h-3.5 w-3.5 text-brand-700" />
-                <span>3. Đề cương &amp; Căn cứ</span>
-              </h3>
-              <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200 transition">
-                <Upload className="h-3 w-3 text-brand-700" />
-                <span>{isReadingFile ? "Đang xử lý..." : "Tải tệp / Ảnh"}</span>
-                <input
-                  type="file"
-                  multiple
-                  disabled={isReadingFile}
-                  accept={ACCEPTED_FILE_TYPES}
-                  onChange={handleUploadReferenceFiles}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {uploadedFileNames.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {uploadedFileNames.map((fn, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center rounded bg-red-50 px-2 py-0.5 text-[10px] font-medium text-brand-800"
-                  >
-                    {fn}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <textarea
-              rows={5}
-              value={referenceDocs}
-              onChange={(e) => setReferenceDocs(e.target.value)}
-              placeholder="Dán nội dung văn bản căn cứ / yêu cầu báo cáo hoặc tải tệp .docx, .pdf, .txt, ảnh chụp rõ chữ..."
-              className="w-full rounded-lg border border-slate-300 bg-slate-50/60 p-2 text-[11px] focus:border-brand-600 focus:bg-white focus:outline-none"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={isReadingFile}
-                onClick={() =>
-                  void buildFromReferenceText(
-                    currentDocType,
-                    referenceDocs,
-                    systemId
-                  )
-                }
-                className="flex-1 rounded-xl bg-slate-800 py-2 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-60 transition"
-              >
-                Tạo {currentDocType.name} từ căn cứ
-              </button>
-
-              {(referenceDocs.trim() || uploadedFileNames.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReferenceDocs("");
-                    setUploadedFileNames([]);
-                    setDocAutoNotice(null);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-[11px] text-slate-600 hover:text-red-600 hover:bg-red-50 transition"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Xóa</span>
-                </button>
-              )}
-            </div>
-
-            {docAutoNotice && (
-              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 leading-relaxed">
-                {docAutoNotice}
-              </div>
-            )}
           </div>
         </div>
 

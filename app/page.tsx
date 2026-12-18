@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FileSignature, ShieldCheck } from "lucide-react";
+import { FileSignature, LogIn, LogOut, UserCheck } from "lucide-react";
 import EditorWorkspace, { LegalUpdateItem } from "@/components/EditorWorkspace";
+import AuthModal from "@/components/AuthModal";
 
 const DEFAULT_LEGAL_UPDATES: LegalUpdateItem[] = [
   {
@@ -23,6 +24,7 @@ const DEFAULT_LEGAL_UPDATES: LegalUpdateItem[] = [
 
 export default function DocumentStudioPage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [legalUpdates, setLegalUpdates] = useState<LegalUpdateItem[]>(
     DEFAULT_LEGAL_UPDATES
   );
@@ -30,7 +32,7 @@ export default function DocumentStudioPage() {
   useEffect(() => {
     let mounted = true;
 
-    async function loadUserSession() {
+    async function initSupabaseData() {
       const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
       const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
       if (!url || !anonKey) return;
@@ -38,43 +40,46 @@ export default function DocumentStudioPage() {
       try {
         const { createBrowserClient } = await import("@supabase/ssr");
         const supabase = createBrowserClient(url, anonKey);
-        const { data } = await supabase.auth.getUser();
-        if (mounted && data.user?.email) {
-          setUserEmail(data.user.email);
+
+        const { data: userData } = await supabase.auth.getUser();
+        if (mounted && userData.user?.email) {
+          setUserEmail(userData.user.email);
         }
-      } catch {
-        // Bỏ qua nếu chưa cấu hình Supabase để trang vẫn hoạt động độc lập
-      }
-    }
 
-    async function loadLegalUpdates() {
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      if (!url || !anonKey) return;
-
-      try {
-        const { createBrowserClient } = await import("@supabase/ssr");
-        const supabase = createBrowserClient(url, anonKey);
-        const { data, error } = await supabase
+        const { data: updatesData, error } = await supabase
           .from("legal_updates")
           .select("id,title,code,summary,effective_date,system_type")
           .limit(20);
 
-        if (mounted && !error && Array.isArray(data) && data.length > 0) {
-          setLegalUpdates(data);
+        if (mounted && !error && Array.isArray(updatesData) && updatesData.length > 0) {
+          setLegalUpdates(updatesData);
         }
       } catch {
-        // Giữ danh sách mặc định nếu bảng chưa tồn tại
+        // Bỏ qua nếu chưa cấu hình Supabase để trang vẫn dùng được
       }
     }
 
-    void loadUserSession();
-    void loadLegalUpdates();
+    void initSupabaseData();
 
     return () => {
       mounted = false;
     };
   }, []);
+
+  const handleSignOut = async () => {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (url && anonKey) {
+      try {
+        const { createBrowserClient } = await import("@supabase/ssr");
+        const supabase = createBrowserClient(url, anonKey);
+        await supabase.auth.signOut();
+      } catch {
+        // Bỏ qua lỗi mạng khi đăng xuất
+      }
+    }
+    setUserEmail(null);
+  };
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
@@ -94,16 +99,53 @@ export default function DocumentStudioPage() {
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-emerald-800 shrink-0">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Chế độ chuyên dụng</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {userEmail ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span className="max-w-[180px] truncate">{userEmail}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Thoát</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-800 transition"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Đăng nhập / Đăng ký</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <main className="flex-1">
-        <EditorWorkspace legalUpdates={legalUpdates} userEmail={userEmail} />
+        <EditorWorkspace
+          legalUpdates={legalUpdates}
+          userEmail={userEmail}
+          onOpenAuth={() => setShowAuthModal(true)}
+        />
       </main>
+
+      {showAuthModal && (
+        <AuthModal
+          onClose={() => setShowAuthModal(false)}
+          onSuccess={(email) => {
+            setUserEmail(email);
+            setShowAuthModal(false);
+          }}
+        />
+      )}
     </div>
   );
 }

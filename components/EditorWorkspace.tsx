@@ -28,6 +28,7 @@ import {
   FileSpreadsheet,
   LayoutGrid,
   ClipboardList,
+  Globe,
 } from "lucide-react";
 import { SYSTEMS, SystemId } from "@/lib/docTemplates";
 
@@ -64,6 +65,13 @@ interface DetectedIssue {
   reason: string;
 }
 
+interface ParsedTaskItem {
+  title: string;
+  owner: string;
+  target: string;
+  deadline: string;
+}
+
 type ToolMode = "draft" | "aggregate" | "meeting" | "ocr";
 
 const NL = String.fromCharCode(10);
@@ -92,6 +100,128 @@ const ROLE_PROMPT_TEMPLATES: Array<{ label: string; text: string }> = [
   {
     label: "Báo cáo tổng hợp nhiều đơn vị",
     text: "Vai trò của tôi: [Bộ phận tổng hợp] — Mục đích: Tổng hợp số liệu, khó khăn và kiến nghị từ nhiều báo cáo bộ phận — Kỳ tổng hợp: [...].",
+  },
+];
+
+// Danh sách loại văn bản mở rộng dùng chung (tự bổ sung vào hệ thống nếu chưa có)
+const EXTRA_STANDARD_DOC_TYPES: DocTypeOption[] = [
+  {
+    id: "extra-bb",
+    name: "BIÊN BẢN",
+    code: "BB",
+    note: "Ghi nhận nội dung cuộc họp / làm việc",
+    defaultSubject: "Biên bản cuộc họp triển khai nhiệm vụ",
+    defaultBases: [],
+    defaultBody: [
+      "I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN",
+      "- Thời gian: [...]; Địa điểm: [...].",
+      "- Chủ trì: [...]; Thư ký: [...]; Thành phần: [...].",
+      "II. NỘI DUNG LÀM VIỆC",
+      "1. [...]",
+      "III. KẾT LUẬN, CHỈ ĐẠO",
+      "- [...]./.",
+    ],
+  },
+  {
+    id: "extra-gm",
+    name: "GIẤY MỜI",
+    code: "GM",
+    note: "Mời họp / hội nghị / làm việc",
+    defaultSubject: "V/v tham dự hội nghị triển khai nhiệm vụ",
+    defaultBases: [],
+    defaultBody: [
+      "Trân trọng kính mời: [...].",
+      "Đến dự: [Tên cuộc họp/hội nghị].",
+      "Thời gian: [...]; Địa điểm: [...].",
+      "Chủ trì: [...]. Đề nghị quý cơ quan, đơn vị sắp xếp tham dự đúng thành phần và thời gian./.",
+    ],
+  },
+  {
+    id: "extra-hd",
+    name: "HƯỚNG DẪN",
+    code: "HD",
+    note: "Hướng dẫn nghiệp vụ / quy trình thực hiện",
+    defaultSubject: "Hướng dẫn thực hiện nhiệm vụ chuyên môn",
+    defaultBases: [
+      "Căn cứ các văn bản chỉ đạo của cấp trên và tình hình thực tế;",
+    ],
+    defaultBody: [
+      "I. MỤC ĐÍCH, ĐỐI TƯỢNG ÁP DỤNG",
+      "- [...].",
+      "II. NỘI DUNG, TRÌNH TỰ HƯỚNG DẪN",
+      "1. [...].",
+      "III. TỔ CHỨC THỰC HIỆN",
+      "- [...]./.",
+    ],
+  },
+  {
+    id: "extra-ctr",
+    name: "CHƯƠNG TRÌNH",
+    code: "CTr",
+    note: "Chương trình công tác / hành động",
+    defaultSubject: "Chương trình công tác trọng tâm năm 2026",
+    defaultBases: [
+      "Căn cứ nghị quyết, kế hoạch công tác năm 2026;",
+    ],
+    defaultBody: [
+      "I. MỤC TIÊU, YÊU CẦU",
+      "- [...].",
+      "II. CÁC NHIỆM VỤ, HOẠT ĐỘNG CHỦ YẾU",
+      "1. [...].",
+      "III. LỘ TRÌNH VÀ TỔ CHỨC THỰC HIỆN",
+      "- [...]./.",
+    ],
+  },
+  {
+    id: "extra-ct",
+    name: "CHỈ THỊ",
+    code: "CT",
+    note: "Chỉ đạo tăng cường thực hiện nhiệm vụ",
+    defaultSubject: "Về việc tăng cường triển khai nhiệm vụ trọng tâm",
+    defaultBases: [
+      "Căn cứ chức năng, nhiệm vụ và yêu cầu thực tiễn;",
+    ],
+    defaultBody: [
+      "Thời gian qua, [...]. Để chấn chỉnh và nâng cao hiệu quả thực hiện, yêu cầu các cơ quan, đơn vị tập trung thực hiện:",
+      "1. [...].",
+      "2. Giao [...] theo dõi, kiểm tra và báo cáo kết quả thực hiện./.",
+    ],
+  },
+  {
+    id: "extra-nq",
+    name: "NGHỊ QUYẾT",
+    code: "NQ",
+    note: "Nghị quyết hội nghị / chuyên đề",
+    defaultSubject: "Về nhiệm vụ, giải pháp trọng tâm năm 2026",
+    defaultBases: [
+      "Căn cứ Điều lệ và kết quả thảo luận tại hội nghị;",
+    ],
+    defaultBody: [
+      "I. TÌNH HÌNH VÀ NGUYÊN NHÂN",
+      "- [...].",
+      "II. MỤC TIÊU, NHIỆM VỤ VÀ GIẢI PHÁP",
+      "1. [...].",
+      "III. TỔ CHỨC THỰC HIỆN",
+      "- [...]./.",
+    ],
+  },
+  {
+    id: "extra-qc",
+    name: "QUY CHẾ",
+    code: "QC",
+    note: "Quy chế làm việc / phối hợp",
+    defaultSubject: "Quy chế phối hợp thực hiện nhiệm vụ",
+    defaultBases: [
+      "Căn cứ chức năng, nhiệm vụ và quyền hạn của các bên liên quan;",
+    ],
+    defaultBody: [
+      "Chương I. QUY ĐỊNH CHUNG",
+      "Điều 1. Phạm vi điều chỉnh và đối tượng áp dụng: [...].",
+      "Chương II. NỘI DUNG VÀ TRÁCH NHIỆM PHỐI HỢP",
+      "Điều 2. Trách nhiệm của cơ quan chủ trì và phối hợp: [...].",
+      "Chương III. TỔ CHỨC THỰC HIỆN",
+      "Điều 3. Điều khoản thi hành: [...]./.",
+    ],
   },
 ];
 
@@ -162,6 +292,28 @@ function cleanExtractedLines(raw: string): string {
     .trim();
 }
 
+// Tự nhận diện PDF bị lỗi font/tách dấu tiếng Việt (VD: "b ộ", "c ư", "t r ư ờ n g")
+function isCorruptedVietnamesePdfText(text: string): boolean {
+  const tokens = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  if (tokens.length < 15) return true;
+
+  const singleCharTokens = tokens.filter(
+    (t) => t.length === 1 && /[a-zA-ZÀ-ỹđĐ]/.test(t)
+  ).length;
+  const ratio = singleCharTokens / tokens.length;
+
+  // Hoặc có nhiều cụm 3+ ký tự đơn lẻ cách nhau liên tiếp
+  const spacedSequenceHits = (
+    text.match(/(?:\b[a-zA-ZÀ-ỹđĐ]\s+){3,}[a-zA-ZÀ-ỹđĐ]\b/g) || []
+  ).length;
+
+  return ratio >= 0.16 || spacedSequenceHits >= 4;
+}
+
 function parseApiResponseSafely(rawText: string): {
   data: Record<string, unknown> | null;
   plainError: string | null;
@@ -200,29 +352,377 @@ function parseApiResponseSafely(rawText: string): {
   };
 }
 
-function buildAdvisoryChecklist(rawContext: string, bodyDraft: string): string {
-  const cleanCtx = cleanExtractedLines(rawContext);
-  const lines = cleanCtx
+function extractDocumentCitations(rawContext: string): string[] {
+  const citations: string[] = [];
+  const docRefRegex =
+    /\b(Công văn|Kế hoạch|Quyết định|Nghị quyết|Thông báo|Chỉ thị|Đề án|Hướng dẫn|Kết luận)\s+(?:số\s+)?([0-9]+(?:[A-Za-zÀ-ỹ\-./]+)?)(?:\s+ngày\s+(\d{1,2}\/\d{1,2}\/\d{4}))?(?:\s+của\s+([^,.;\n]{4,90}))?/gi;
+
+  let match: RegExpExecArray | null;
+  while ((match = docRefRegex.exec(rawContext)) !== null) {
+    const kind = match[1];
+    const num = match[2];
+    const datePart = match[3] ? ` ngày ${match[3]}` : "";
+    const orgPart = match[4] ? ` của ${match[4].trim()}` : "";
+    const line = `Căn cứ ${kind} số ${num}${datePart}${orgPart};`;
+    if (
+      !citations.some((c) =>
+        c.toLowerCase().includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
+      )
+    ) {
+      citations.push(line);
+    }
+    if (citations.length >= 6) break;
+  }
+
+  if (citations.length === 0) {
+    const standaloneNumMatch = rawContext.match(
+      /Số\s*:?\s*([0-9]+\/[0-9A-Za-zÀ-ỹ\-]+)/i
+    );
+    if (standaloneNumMatch) {
+      const topicMatch = rawContext.match(/V\/v\s+([^\n]{6,120})/i);
+      citations.push(
+        `Căn cứ Văn bản số ${standaloneNumMatch[1]}${
+          topicMatch ? ` về việc ${topicMatch[1].trim()}` : ""
+        };`
+      );
+    }
+  }
+
+  return citations;
+}
+
+// Bóc tách nhiệm vụ – đơn vị phụ trách – chỉ tiêu – thời hạn (lọc bỏ Nơi nhận/TM./QR)
+function extractTasksAndOwners(rawText: string): ParsedTaskItem[] {
+  const cleanedLines = cleanExtractedLines(rawText)
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter(
+      (l) =>
+        l.length >= 12 &&
+        !/^(Nơi nhận|Lưu:|Lưu |TM\.|T\/M|Kính gửi|CỘNG HÒA|ĐẢNG CỘNG SẢN|Vai trò của tôi)/i.test(
+          l
+        ) &&
+        !/Quét mã QR|lấy link báo cáo|Thường trực Đảng ủy xã|CHỦ TỊCH UBND XÃ/i.test(
+          l
+        )
+    );
 
-  // 1. Văn bản gốc đang giao việc gì
-  const refMatches = extractDocumentCitations(cleanCtx);
-  const taskLine =
-    lines.find((l) =>
-      /(kế hoạch|quyết định|công văn|đề án|tổ chức thực hiện|chỉ đạo|nhiệm vụ|yêu cầu)/i.test(
-        l
+  const items: ParsedTaskItem[] = [];
+  for (const line of cleanedLines) {
+    const ownerMatch = line.match(
+      /(Công an xã|UBND xã|Tổ công tác|Tổ công nghệ số|Ban Chỉ đạo|Văn phòng|các ban, ngành|các ấp|phòng|đơn vị trực thuộc)[^.;:\n]{0,45}/i
+    );
+    const targetMatch = line.match(
+      /(\d[\d.,]*\s*(?:trường hợp|tài khoản|chỉ tiêu|%|tổ|đơn vị|hồ sơ)[^.;,\n]{0,40})/i
+    );
+    const deadlineMatch = line.match(
+      /(trước ngày\s+[\d/]+|trong quý\s+[IV\d]+|năm\s+20\d\d|hằng tháng|định kỳ[^.;,\n]{0,30})/i
+    );
+
+    const shortTitle = line
+      .replace(/^[-+*•\d.)]+\s*/, "")
+      .replace(/\s+/g, " ")
+      .slice(0, 140)
+      .trim();
+
+    if (
+      !items.some(
+        (x) =>
+          x.title.toLowerCase().slice(0, 40) ===
+          shortTitle.toLowerCase().slice(0, 40)
       )
-    ) ||
-    lines[0] ||
-    "Chưa rõ nội dung giao việc cụ thể.";
+    ) {
+      items.push({
+        title: shortTitle,
+        owner: ownerMatch ? ownerMatch[0].trim() : "[Đơn vị chủ trì / phối hợp]",
+        target: targetMatch
+          ? targetMatch[0].trim()
+          : "[Chỉ tiêu / số lượng thực tế]",
+        deadline: deadlineMatch
+          ? deadlineMatch[0].trim()
+          : "[Thời hạn / kỳ báo cáo]",
+      });
+    }
 
-  // 2. Đếm & gợi ý các ô [...] cần xin số liệu
+    if (items.length >= 8) break;
+  }
+
+  return items;
+}
+
+// Bộ sinh Form mẫu chuẩn theo TỪNG loại văn bản
+function buildDocFormByType(
+  targetDoc: DocTypeOption,
+  rawContext: string,
+  targetSysId: SystemId,
+  toolMode: ToolMode
+): {
+  subjectLine: string;
+  basesLines: string[];
+  bodyDraft: string;
+  summaryNote: string;
+} {
+  const citations = extractDocumentCitations(rawContext);
+  const basesLines =
+    citations.length > 0
+      ? [
+          ...citations,
+          "Căn cứ tình hình thực tế triển khai nhiệm vụ tại cơ quan, đơn vị;",
+        ]
+      : [
+          "Căn cứ văn bản chỉ đạo, kế hoạch giao nhiệm vụ và tình hình thực tế tại đơn vị;",
+        ];
+
+  const tasks = extractTasksAndOwners(rawContext);
+  const docUpper = targetDoc.name.toUpperCase();
+  const code = targetDoc.code.toUpperCase();
+
+  const leadTopic =
+    tasks[0]?.title.replace(/[.。]+$/, "") ||
+    "triển khai nhiệm vụ theo văn bản căn cứ";
+
+  // 1. BIÊN BẢN CUỘC HỌP
+  if (toolMode === "meeting" || code === "BB" || docUpper.includes("BIÊN BẢN")) {
+    return {
+      subjectLine: `Biên bản cuộc họp: ${leadTopic}`,
+      basesLines,
+      bodyDraft: [
+        "I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN",
+        "- Thời gian: [giờ, ngày/tháng/2026]; Địa điểm: [...].",
+        "- Chủ trì: [...]; Thư ký: [...]; Thành phần tham dự: [...].",
+        "II. NỘI DUNG LÀM VIỆC",
+        ...(tasks.length > 0
+          ? tasks.slice(0, 6).map(
+              (t, i) =>
+                `${i + 1}. ${t.title} — Ý kiến phát biểu của ${t.owner}: [...].`
+            )
+          : ["1. Nội dung trao đổi: [...]."]),
+        "III. KẾT LUẬN, CHỈ ĐẠO",
+        ...(tasks.length > 0
+          ? tasks.slice(0, 4).map(
+              (t, i) =>
+                `${i + 1}. Giao ${t.owner} thực hiện "${t.title.slice(0, 80)}..." (Hoàn thành: ${t.deadline}).`
+            )
+          : ["- Kết luận chung: [...]."]),
+        "Cuộc họp kết thúc vào lúc [...] cùng ngày./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã tạo form Biên bản chuẩn (Thời gian/Thành phần – Nội dung làm việc – Kết luận/Chỉ đạo).",
+    };
+  }
+
+  // 2. CÔNG VĂN
+  if (code === "CV" || docUpper.includes("CÔNG VĂN")) {
+    return {
+      subjectLine:
+        targetSysId === "dang"
+          ? `về việc ${leadTopic.toLowerCase()}`
+          : `V/v ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "Kính gửi: [Cơ quan / đơn vị / cá nhân nhận công văn].",
+        "Thực hiện các nội dung theo văn bản căn cứ, [tên đơn vị] đề nghị/triển khai một số nội dung sau:",
+        ...(tasks.length > 0
+          ? tasks.slice(0, 5).map(
+              (t, i) =>
+                `${i + 1}. Về ${t.title}: Đầu mối phối hợp ${t.owner}; yêu cầu/chỉ tiêu ${t.target}; thời hạn ${t.deadline}.`
+            )
+          : ["1. Nội dung đề nghị/phối hợp: [...]."]),
+        "Đề nghị các đơn vị quan tâm phối hợp, tổng hợp kết quả gửi về [đầu mối tiếp nhận] trước ngày [dd/mm/yyyy]./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã tạo form Công văn chuẩn (Kính gửi – Căn cứ – Nội dung – Thời hạn/đầu mối).",
+    };
+  }
+
+  // 3. KẾ HOẠCH
+  if (code === "KH" || docUpper.includes("KẾ HOẠCH")) {
+    return {
+      subjectLine: `Kế hoạch triển khai ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "I. MỤC ĐÍCH, YÊU CẦU",
+        `1. Mục đích: Cụ thể hóa và tổ chức thực hiện hiệu quả các nhiệm vụ trọng tâm (${leadTopic}).`,
+        "2. Yêu cầu: Phân công rõ người, rõ việc, rõ trách nhiệm, rõ thời hạn; bảo đảm đúng quy định và an toàn thông tin.",
+        "II. NỘI DUNG THỰC HIỆN",
+        ...(tasks.length > 0
+          ? tasks.map(
+              (t, i) =>
+                `${i + 1}. ${t.title} — Chỉ tiêu/mức độ: ${t.target}; Đơn vị thực hiện: ${t.owner}.`
+            )
+          : ["1. [Nội dung nhiệm vụ trọng tâm theo căn cứ]; Chỉ tiêu: [...]."]),
+        "III. THỜI GIAN THỰC HIỆN",
+        `- Thời gian triển khai: ${tasks[0]?.deadline || "[Từ ngày ... đến ngày ...]"}.`,
+        "- Các mốc kiểm tra, sơ kết: [ghi rõ theo kế hoạch cấp trên].",
+        "IV. TỔ CHỨC THỰC HIỆN",
+        ...(tasks.length > 0
+          ? tasks.slice(0, 4).map(
+              (t) =>
+                `- ${t.owner}: Chủ trì/phối hợp thực hiện "${t.title.slice(0, 75)}..." (${t.deadline}).`
+            )
+          : ["- Giao [bộ phận thường trực] tham mưu, đôn đốc thực hiện."]),
+        "V. CHẾ ĐỘ THÔNG TIN, BÁO CÁO",
+        "Các đơn vị định kỳ (hoặc đột xuất) báo cáo kết quả thực hiện về [cơ quan chủ trì] qua [đầu mối/hệ thống] trước ngày [dd/mm/yyyy] để tổng hợp./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã tạo form Kế hoạch đủ 5 phần chuẩn (Mục đích, yêu cầu – Nội dung – Thời gian – Tổ chức – Chế độ báo cáo).",
+    };
+  }
+
+  // 4. TỜ TRÌNH
+  if (code === "TTR" || docUpper.includes("TỜ TRÌNH")) {
+    return {
+      subjectLine: `Tờ trình về việc ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "Kính gửi: [Cấp có thẩm quyền phê duyệt].",
+        "I. SỰ CẦN THIẾT VÀ CĂN CỨ ĐỀ XUẤT",
+        `- Xuất phát từ yêu cầu thực tiễn và các văn bản căn cứ về ${leadTopic.toLowerCase()}.`,
+        "II. NỘI DUNG ĐỀ XUẤT",
+        ...(tasks.length > 0
+          ? tasks.slice(0, 5).map(
+              (t, i) =>
+                `${i + 1}. ${t.title} — Đơn vị thực hiện: ${t.owner}; Mục tiêu/kinh phí dự kiến: ${t.target}.`
+            )
+          : ["1. [Nội dung, phương án đề xuất cụ thể]."]),
+        "III. NGUỒN LỰC VÀ DỰ KIẾN HIỆU QUẢ",
+        "- Kinh phí/nguồn lực thực hiện: [...]; Hiệu quả đạt được: [...].",
+        "IV. KIẾN NGHỊ PHÊ DUYỆT",
+        "Kính trình [cấp có thẩm quyền] xem xét, quyết định phê duyệt để đơn vị tổ chức thực hiện./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã tạo form Tờ trình chuẩn (Kính gửi – Sự cần thiết – Nội dung đề xuất – Nguồn lực – Kiến nghị phê duyệt).",
+    };
+  }
+
+  // 5. QUYẾT ĐỊNH
+  if (code === "QĐ" || code === "QD" || docUpper.includes("QUYẾT ĐỊNH")) {
+    return {
+      subjectLine: `Về việc ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "QUYẾT ĐỊNH:",
+        `Điều 1. Nội dung quyết định: Phê duyệt/ban hành triển khai ${leadTopic.toLowerCase()} với các nhiệm vụ chính:`,
+        ...(tasks.length > 0
+          ? tasks.slice(0, 4).map((t, i) => `${i + 1}. ${t.title} (${t.target}).`)
+          : ["- [Nội dung cụ thể]."]),
+        "Điều 2. Tổ chức thực hiện: Giao [cơ quan/đơn vị chủ trì] và các đơn vị có liên quan chịu trách nhiệm thi hành Quyết định này.",
+        "Điều 3. Quyết định này có hiệu lực kể từ ngày ký./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã tạo form Quyết định chuẩn (Căn cứ – Điều 1 Nội dung – Điều 2 Tổ chức thực hiện – Điều 3 Hiệu lực).",
+    };
+  }
+
+  // 6. THÔNG BÁO
+  if (code === "TB" || docUpper.includes("THÔNG BÁO")) {
+    return {
+      subjectLine: `Thông báo về việc ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "I. NỘI DUNG THÔNG BÁO",
+        ...(tasks.length > 0
+          ? tasks.slice(0, 4).map((t, i) => `${i + 1}. ${t.title} — ${t.owner}.`)
+          : ["1. [Nội dung chính cần thông báo]."]),
+        "II. THỜI GIAN, ĐỊA ĐIỂM VÀ ĐỐI TƯỢNG ÁP DỤNG",
+        `- Thời gian: ${tasks[0]?.deadline || "[ngày/tháng/2026]"}; Địa điểm/Phạm vi: [...].`,
+        "III. TỔ CHỨC THỰC HIỆN",
+        "Đề nghị các cơ quan, đơn vị, cá nhân liên quan biết và nghiêm túc thực hiện./.",
+      ].join(PARA_SEP),
+      summaryNote:
+        "Đã tạo form Thông báo chuẩn (Nội dung – Thời gian/Đối tượng – Tổ chức thực hiện).",
+    };
+  }
+
+  // 7. GIẤY MỜI
+  if (code === "GM" || docUpper.includes("GIẤY MỜI")) {
+    return {
+      subjectLine: `V/v mời tham dự ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "Trân trọng kính mời: [Thành phần / Đại biểu].",
+        `Đến dự: ${leadTopic}.`,
+        `- Thời gian: ${tasks[0]?.deadline || "[giờ, ngày/tháng/2026]"}; Địa điểm: [...].`,
+        "- Chủ trì: [...]; Chuẩn bị tài liệu: [Đơn vị chuẩn bị].",
+        "Đề nghị quý đại biểu sắp xếp thời gian tham dự đầy đủ, đúng giờ./.",
+      ].join(PARA_SEP),
+      summaryNote: "Đã tạo form Giấy mời chuẩn.",
+    };
+  }
+
+  // 8. HƯỚNG DẪN / CHỈ THỊ / CHƯƠNG TRÌNH / NGHỊ QUYẾT / QUY CHẾ
+  if (
+    code === "HD" ||
+    code === "CT" ||
+    code === "CTR" ||
+    code === "NQ" ||
+    code === "QC"
+  ) {
+    return {
+      subjectLine: `${targetDoc.name.charAt(0)}${targetDoc.name
+        .slice(1)
+        .toLowerCase()} về việc ${leadTopic.toLowerCase()}`,
+      basesLines,
+      bodyDraft: [
+        "I. MỤC ĐÍCH, YÊU CẦU / ĐÁNH GIÁ CHUNG",
+        `- Bám sát mục tiêu và yêu cầu về ${leadTopic.toLowerCase()}.`,
+        "II. NỘI DUNG, NHIỆM VỤ TRỌNG TÂM",
+        ...(tasks.length > 0
+          ? tasks.map(
+              (t, i) =>
+                `${i + 1}. ${t.title} — Phụ trách: ${t.owner}; Chỉ tiêu: ${t.target}; Thời hạn: ${t.deadline}.`
+            )
+          : ["1. [Nội dung trọng tâm]."]),
+        "III. TỔ CHỨC THỰC HIỆN",
+        "Các cơ quan, đơn vị, cá nhân liên quan căn cứ chức năng, nhiệm vụ tổ chức triển khai nghiêm túc./.",
+      ].join(PARA_SEP),
+      summaryNote: `Đã tạo form ${targetDoc.name} chuẩn 3 phần bám sát tài liệu căn cứ.`,
+    };
+  }
+
+  // 9. MẶC ĐỊNH: BÁO CÁO (đủ 4 phần: Triển khai – Kết quả – Nhận xét, đánh giá – Kiến nghị, đề xuất)
+  return {
+    subjectLine:
+      toolMode === "aggregate"
+        ? `Báo cáo tổng hợp kết quả ${leadTopic.toLowerCase()}`
+        : `Báo cáo kết quả thực hiện ${leadTopic.toLowerCase()}`,
+    basesLines,
+    bodyDraft: [
+      "I. CÔNG TÁC TRIỂN KHAI THỰC HIỆN",
+      "- Công tác quán triệt, ban hành văn bản chỉ đạo và phân công nhiệm vụ: [Nêu rõ số văn bản đã ban hành, cuộc họp triển khai...].",
+      `- Phân định đầu mối theo kế hoạch gốc: ${
+        tasks
+          .slice(0, 3)
+          .map((t) => `${t.owner} (${t.deadline})`)
+          .join("; ") || "[Nêu rõ đơn vị chủ trì & phối hợp]"
+      }.`,
+      "II. KẾT QUẢ THỰC HIỆN",
+      ...(tasks.length > 0
+        ? tasks.map(
+            (t, i) =>
+              `${i + 1}. Nhiệm vụ: ${t.title} — Đơn vị phụ trách: ${t.owner}. Kết quả đạt: [số liệu thực tế / so với chỉ tiêu ${t.target}]; Tiến độ: [hoàn thành / đang thực hiện].`
+          )
+        : ["1. [Đầu mục nhiệm vụ]: Kết quả đạt [...]; Tồn tại [...]."]),
+      "III. NHẬN XÉT, ĐÁNH GIÁ",
+      "- Ưu điểm: [Nêu rõ kết quả nổi bật, mô hình/cách làm hiệu quả].",
+      "- Hạn chế, tồn tại và nguyên nhân: [Chỉ rõ chỉ tiêu chưa đạt, vướng mắc khách quan/chủ quan].",
+      "IV. KIẾN NGHỊ, ĐỀ XUẤT",
+      "- Đối với cấp trên / cơ quan chủ trì: [Đề xuất hướng dẫn nghiệp vụ, hỗ trợ kinh phí/hạ tầng hoặc điều chỉnh chỉ tiêu].",
+      "- Đối với các đơn vị phối hợp: [Đề nghị phối hợp xử lý dứt điểm các nội dung còn tồn đọng]./.",
+    ].join(PARA_SEP),
+    summaryNote:
+      "Đã tách nhiệm vụ/đầu mối từ tài liệu gốc (lọc bỏ Nơi nhận/TM./QR) và dựng form Báo cáo đủ 4 phần chuẩn.",
+  };
+}
+
+function buildAdvisoryChecklist(rawContext: string, bodyDraft: string): string {
+  const cleanCtx = cleanExtractedLines(rawContext);
+  const tasks = extractTasksAndOwners(cleanCtx);
+  const refMatches = extractDocumentCitations(cleanCtx);
+
   const bracketMatches = bodyDraft.match(/\[[^\]]{1,80}\]/g) || [];
   const sampleBrackets = Array.from(new Set(bracketMatches)).slice(0, 5);
 
-  // 3. Mốc thời hạn / đầu mối phối hợp
   const deadlineMatches =
     cleanCtx.match(
       /(?:trước ngày|ngày|quý|tháng|năm)\s+\d{1,2}(?:\/\d{1,2})?(?:\/\d{4})?|(?:trước ngày|hạn chót)[^.;\n]{0,40}/gi
@@ -233,9 +733,9 @@ function buildAdvisoryChecklist(rawContext: string, bodyDraft: string): string {
 
   return [
     "PHÂN TÍCH YÊU CẦU THAM MƯU (3 Ý CẦN KIỂM TRA TRƯỚC KHI TRÌNH KÝ):",
-    `1. Văn bản gốc đang giao việc gì: ${taskLine.slice(0, 140)}${
-      refMatches.length > 0 ? ` (${refMatches.slice(0, 2).join(" ")})` : ""
-    }`,
+    `1. Văn bản gốc đang giao việc gì: ${
+      tasks[0]?.title || "Chưa rõ nội dung giao việc cụ thể."
+    }${refMatches.length > 0 ? ` (${refMatches.slice(0, 2).join(" ")})` : ""}`,
     `2. Các ô [...] bắt buộc phải xin số liệu (${bracketMatches.length} chỗ): ${
       sampleBrackets.length > 0
         ? sampleBrackets.join("; ")
@@ -244,7 +744,7 @@ function buildAdvisoryChecklist(rawContext: string, bodyDraft: string): string {
     `3. Mốc thời hạn / đầu mối cần đối chiếu: ${
       uniqueDeadlines.length > 0
         ? uniqueDeadlines.join("; ")
-        : "Chưa phát hiện mốc ngày/hạn cụ thể trong phần chữ trích xuất — cần rà lại văn bản gốc."
+        : "Chưa phát hiện mốc ngày/hạn cụ thể — cần rà lại văn bản gốc."
     }`,
   ].join(NL);
 }
@@ -293,10 +793,10 @@ async function extractViaGeminiApi(
   const mode = options?.mode || "extract";
   if (mode === "synthesize_report") {
     onProgress?.(
-      `AI đang đọc tài liệu căn cứ và dựng đề cương/dự thảo "${options?.docTypeName || "văn bản"}" bám sát nội dung gốc...`
+      `AI đang phân tích nhiệm vụ và dựng form "${options?.docTypeName || "văn bản"}" chuẩn...`
     );
   } else if (file) {
-    onProgress?.(`Đang bóc tách nội dung từ "${file.name}"...`);
+    onProgress?.(`Đang bóc tách nội dung OCR từ "${file.name}"...`);
   }
 
   const formData = new FormData();
@@ -359,14 +859,12 @@ async function extractViaGeminiApi(
 
   if (highDemand || /high demand|503|overloaded/i.test(errMsg)) {
     throw new Error(
-      "Máy chủ AI đang bận — tự động dựng đề cương bám sát tài liệu tại máy."
+      "Máy chủ AI đang bận — tự động dựng form chuẩn tại máy."
     );
   }
 
   if (quotaExceeded || /quota|limit:\s*0|429/i.test(errMsg)) {
-    throw new Error(
-      "API tạm giới hạn — tự động dựng đề cương bám sát tài liệu tại máy."
-    );
+    throw new Error("API tạm giới hạn — tự động dựng form chuẩn tại máy.");
   }
 
   throw new Error(errMsg);
@@ -407,13 +905,38 @@ async function extractTextFromUploadedFile(
 
   if (isPdf) {
     const localPdfText = await extractPdfTextLocally(buffer, onProgress);
-    if (localPdfText.length >= 80) {
+
+    // Tự nhận diện PDF bản scan hoặc lỗi tách dấu tiếng Việt -> chuyển sang AI OCR
+    const needsOcr =
+      localPdfText.length < 80 || isCorruptedVietnamesePdfText(localPdfText);
+
+    if (!needsOcr) {
       return localPdfText;
     }
+
     onProgress?.(
-      `PDF "${file.name}" là bản scan/ảnh, đang chuyển sang AI OCR...`
+      localPdfText.length >= 80
+        ? `Phát hiện PDF "${file.name}" bị lỗi tách dấu tiếng Việt — đang tự động chuyển sang AI OCR...`
+        : `PDF "${file.name}" là bản scan/ảnh — đang chuyển sang AI OCR...`
     );
-    return extractViaGeminiApi(file, onProgress, { mode: "extract" });
+
+    try {
+      const ocrText = await extractViaGeminiApi(file, onProgress, {
+        mode: "extract",
+      });
+      if (ocrText) return ocrText;
+    } catch {
+      // Nếu OCR API lỗi (VD: 404/429), vẫn trả bản text cục bộ để không mất dữ liệu
+      if (localPdfText.length >= 20) {
+        onProgress?.(
+          "Không gọi được AI OCR — giữ tạm nội dung đọc tại máy (bạn có thể kiểm tra lại dấu tiếng Việt)."
+        );
+        return localPdfText;
+      }
+      throw new Error(
+        `Không OCR được PDF "${file.name}". Hãy kiểm tra GEMINI_MODEL trên Vercel hoặc tải ảnh chụp rõ nét.`
+      );
+    }
   }
 
   if (isImage) {
@@ -469,27 +992,6 @@ function analyzeAndNormalizeText(
     });
   }
 
-  const commonTypos: Array<[RegExp, string, string]> = [
-    [/\bthưc hiện\b/gi, "thực hiện", "Lỗi chính tả dấu thanh"],
-    [/\bđề xuất\b/gi, "đề xuất", "Chuẩn từ ngữ công vụ"],
-    [/\bchỉ đạo\b/gi, "chỉ đạo", "Chuẩn từ ngữ công vụ"],
-    [/\btrách nhiệm\b/gi, "trách nhiệm", "Kiểm tra chính tả"],
-    [/\bhoàn thiện\b/gi, "hoàn thiện", "Kiểm tra chính tả"],
-  ];
-
-  commonTypos.forEach(([re, sug, rsn], idx) => {
-    const m = fixed.match(re);
-    if (m && m[0] !== sug) {
-      issues.push({
-        id: `typo-${idx}`,
-        category: "Chính tả",
-        original: m[0],
-        suggestion: sug,
-        reason: rsn,
-      });
-    }
-  });
-
   if (isParty) {
     if (/\bTM\.\s*/g.test(fixed)) {
       issues.push({
@@ -543,269 +1045,6 @@ function analyzeAndNormalizeText(
   return { issues, normalized: fixed };
 }
 
-function extractDocumentCitations(rawContext: string): string[] {
-  const citations: string[] = [];
-  const docRefRegex =
-    /\b(Công văn|Kế hoạch|Quyết định|Nghị quyết|Thông báo|Chỉ thị|Đề án|Hướng dẫn|Kết luận)\s+(?:số\s+)?([0-9A-Za-zÀ-ỹ\-./]+)(?:\s+ngày\s+(\d{1,2}\/\d{1,2}\/\d{4}))?(?:\s+của\s+([^,.;\n]{4,90}))?/gi;
-
-  let match: RegExpExecArray | null;
-  while ((match = docRefRegex.exec(rawContext)) !== null) {
-    const kind = match[1];
-    const num = match[2];
-    const datePart = match[3] ? ` ngày ${match[3]}` : "";
-    const orgPart = match[4] ? ` của ${match[4].trim()}` : "";
-    const line = `Căn cứ ${kind} số ${num}${datePart}${orgPart};`;
-    if (
-      !citations.some(
-        (c) =>
-          c
-            .toLowerCase()
-            .includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
-      )
-    ) {
-      citations.push(line);
-    }
-    if (citations.length >= 6) break;
-  }
-
-  if (citations.length === 0) {
-    const standaloneNumMatch = rawContext.match(
-      /Số\s*:?\s*([0-9]+\/[0-9A-Za-zÀ-ỹ\-]+)/i
-    );
-    if (standaloneNumMatch) {
-      const topicMatch = rawContext.match(/V\/v\s+([^\n]{6,120})/i);
-      citations.push(
-        `Căn cứ Văn bản số ${standaloneNumMatch[1]}${
-          topicMatch ? ` về việc ${topicMatch[1].trim()}` : ""
-        };`
-      );
-    }
-  }
-
-  return citations;
-}
-
-function buildGroundedOutlineDraft(
-  targetDoc: DocTypeOption,
-  rawContext: string,
-  targetSysId: SystemId,
-  toolMode: ToolMode
-): {
-  subjectLine: string;
-  basesLines: string[];
-  bodyDraft: string;
-  summaryNote: string;
-} {
-  const lines = cleanExtractedLines(rawContext)
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length >= 4 && !isBoilerplateOrBannerLine(l));
-
-  const citations = extractDocumentCitations(rawContext);
-  const basesLines =
-    citations.length > 0
-      ? [
-          ...citations,
-          "Căn cứ tình hình thực tế triển khai nhiệm vụ tại cơ quan, đơn vị;",
-        ]
-      : ["Căn cứ tài liệu căn cứ đã tiếp nhận và tình hình thực tế tại đơn vị;"];
-
-  const vvLine = lines.find((l) => /^V\/v\s+/i.test(l));
-  const headingTopic = lines.find(
-    (l) =>
-      l.length >= 12 &&
-      l.length <= 150 &&
-      !/^(Số|Kính gửi|Nơi nhận|PHỤ LỤC|STT|Chỉ tiêu|Vai trò của tôi)/i.test(l)
-  );
-  const rawTopic = vvLine
-    ? vvLine.replace(/^V\/v\s+/i, "").trim()
-    : headingTopic || "thực hiện các nhiệm vụ theo tài liệu căn cứ";
-  const cleanTopic =
-    rawTopic.length > 125 ? `${rawTopic.slice(0, 122).trim()}...` : rawTopic;
-
-  if (toolMode === "meeting") {
-    const subjectLine = `Biên bản cuộc họp: ${cleanTopic}`;
-    const meetingItems = lines.slice(0, 8).map((l, idx) => {
-      const clean = l.replace(/^[-+*•\d.)]+\s*/, "").trim();
-      return `${idx + 1}. ${clean} — Ý kiến phát biểu / Kết luận: [...].`;
-    });
-    return {
-      subjectLine,
-      basesLines,
-      bodyDraft: [
-        "I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN",
-        "- Thời gian: [...]; Địa điểm: [...].",
-        "- Chủ trì: [...]; Thư ký: [...]; Thành phần tham dự: [...].",
-        "II. NỘI DUNG LÀM VIỆC VÀ KẾT LUẬN",
-        ...(meetingItems.length > 0
-          ? meetingItems
-          : ["1. Nội dung cuộc họp: [...]; Kết luận: [...]."]),
-        "Cuộc họp kết thúc vào lúc [...] cùng ngày./.",
-      ].join(PARA_SEP),
-      summaryNote:
-        "Đã dựng khung Biên bản cuộc họp bám sát nội dung tài liệu/ghi chú và chừa ô [...] điền thông tin phiên họp.",
-    };
-  }
-
-  const docUpper = targetDoc.name.toUpperCase();
-  const isReport =
-    toolMode === "aggregate" ||
-    targetDoc.code === "BC" ||
-    docUpper.includes("BÁO CÁO");
-  const isPlan = targetDoc.code === "KH" || docUpper.includes("KẾ HOẠCH");
-  const isSubmission = targetDoc.code === "TTr" || docUpper.includes("TỜ TRÌNH");
-
-  let subjectLine = cleanTopic;
-  if (targetSysId === "dang" && targetDoc.code === "CV") {
-    subjectLine = cleanTopic.toLowerCase().startsWith("về việc")
-      ? cleanTopic
-      : `về việc ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
-  } else if (isReport) {
-    subjectLine = /^báo cáo\b/i.test(cleanTopic)
-      ? cleanTopic
-      : `Báo cáo kết quả thực hiện ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
-  } else if (isPlan) {
-    subjectLine = /^kế hoạch\b/i.test(cleanTopic)
-      ? cleanTopic
-      : `Kế hoạch triển khai ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
-  } else if (isSubmission) {
-    subjectLine = /^tờ trình\b/i.test(cleanTopic)
-      ? cleanTopic
-      : `Tờ trình về việc ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
-  } else if (targetDoc.code === "CV") {
-    subjectLine = /^v\/v\b|^về việc\b/i.test(cleanTopic)
-      ? cleanTopic
-      : `V/v ${cleanTopic.charAt(0).toLowerCase()}${cleanTopic.slice(1)}`;
-  }
-
-  interface OutlineGroup {
-    title: string;
-    entries: string[];
-  }
-
-  const groups: OutlineGroup[] = [];
-  let activeGroup: OutlineGroup | null = null;
-
-  for (const line of lines) {
-    if (
-      /^(Kính gửi|Nơi nhận|STT|Văn bản giao|Kết quả thực hiện|Điểm nổi bật|Nguyên nhân|Giải pháp|Vai trò của tôi)/i.test(
-        line
-      )
-    ) {
-      continue;
-    }
-
-    const isMajor =
-      /^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/.test(line) ||
-      /^Phần\s+(I|II|III|IV|V|\d+)/i.test(line);
-
-    if (isMajor) {
-      activeGroup = {
-        title: line.replace(/^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/, "").trim(),
-        entries: [],
-      };
-      groups.push(activeGroup);
-      continue;
-    }
-
-    const cleaned = line
-      .replace(/^[-+*•]+\s*/, "")
-      .replace(/^\d+[.)]\s*/, "")
-      .trim();
-    if (cleaned.length < 8) continue;
-
-    if (!activeGroup) {
-      activeGroup = {
-        title: "CÁC NỘI DUNG, NHIỆM VỤ VÀ CHỈ TIÊU THEO TÀI LIỆU CĂN CỨ",
-        entries: [],
-      };
-      groups.push(activeGroup);
-    }
-
-    const sig = cleaned.toLowerCase().slice(0, 44);
-    if (
-      !activeGroup.entries.some((e) => e.toLowerCase().slice(0, 44) === sig) &&
-      activeGroup.entries.length < 15
-    ) {
-      activeGroup.entries.push(cleaned);
-    }
-  }
-
-  const validGroups = groups.filter((g) => g.entries.length > 0).slice(0, 6);
-  const countEntries = validGroups.reduce((s, g) => s + g.entries.length, 0);
-  const romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
-  const blocks: string[] = [];
-
-  if (isReport) {
-    blocks.push(
-      "Căn cứ tài liệu giao nhiệm vụ và tình hình thực tiễn, đơn vị báo cáo kết quả thực hiện theo đúng các nội dung, chỉ tiêu được giao (bổ sung số liệu thực tế vào các ô [...]):"
-    );
-    validGroups.forEach((grp, idx) => {
-      blocks.push(`${romans[idx]}. ${grp.title.toUpperCase()}`);
-      grp.entries.forEach((entry, eIdx) => {
-        blocks.push(
-          `${eIdx + 1}. ${entry.replace(/[.。]+$/, "")}: Kết quả đạt [...]; tỷ lệ/tiến độ [...].`
-        );
-      });
-    });
-    const tailIdx = validGroups.length;
-    blocks.push(
-      `${romans[tailIdx] || "IV"}. ĐIỂM NỔI BẬT, TỒN TẠI, NGUYÊN NHÂN VÀ GIẢI PHÁP`
-    );
-    blocks.push("- Kết quả nổi bật, mô hình/cách làm hiệu quả: [...].");
-    blocks.push(
-      "- Chỉ tiêu/nhiệm vụ chưa đạt hoặc chưa hoàn thành và nguyên nhân: [...]."
-    );
-    blocks.push(
-      "- Giải pháp trọng tâm, lộ trình hoàn thành và kiến nghị, đề xuất: [...]./."
-    );
-  } else if (isPlan) {
-    blocks.push("I. MỤC ĐÍCH, YÊU CẦU");
-    blocks.push(
-      `1. Mục đích: Tổ chức triển khai thực hiện nghiêm túc, đồng bộ các nội dung về ${cleanTopic.toLowerCase()} với chỉ tiêu/yêu cầu [...].`
-    );
-    blocks.push(
-      "2. Yêu cầu: Bám sát nội dung chỉ đạo, phân công rõ đầu mối chủ trì, phối hợp, thời hạn và báo cáo kết quả."
-    );
-    blocks.push("II. NỘI DUNG, NHIỆM VỤ VÀ LỘ TRÌNH THỰC HIỆN");
-    let stt = 1;
-    validGroups.forEach((grp) => {
-      blocks.push(`* Nhóm nội dung: ${grp.title}`);
-      grp.entries.forEach((entry) => {
-        blocks.push(
-          `${stt++}. ${entry.replace(/[.。]+$/, "")} — Đơn vị chủ trì: [...]; Thời gian/chỉ tiêu: [...].`
-        );
-      });
-    });
-    blocks.push("III. TỔ CHỨC THỰC HIỆN");
-    blocks.push(
-      "Các cơ quan, đơn vị, bộ phận liên quan tổ chức thực hiện và tổng hợp báo cáo kết quả về [...] trước ngày [...]./."
-    );
-  } else {
-    blocks.push(
-      `Căn cứ nội dung tài liệu về ${cleanTopic.toLowerCase()}, đơn vị triển khai/đề nghị thực hiện các nội dung trọng tâm sau (điền thông tin, số liệu cụ thể tại [...]):`
-    );
-    validGroups.forEach((grp, idx) => {
-      blocks.push(`${romans[idx]}. ${grp.title.toUpperCase()}`);
-      grp.entries.forEach((entry, eIdx) => {
-        blocks.push(
-          `${eIdx + 1}. ${entry.replace(/[.。]+$/, "")} (Nội dung/số liệu/thời hạn: [...]).`
-        );
-      });
-    });
-    blocks.push(
-      "Đề nghị các cơ quan, đơn vị, bộ phận liên quan phối hợp thực hiện đúng quy định./."
-    );
-  }
-
-  return {
-    subjectLine,
-    basesLines,
-    bodyDraft: blocks.join(PARA_SEP),
-    summaryNote: `Đã dựng đề cương & dự thảo ${targetDoc.name} bám sát ${validGroups.length} nhóm mục (${countEntries} nội dung/chỉ tiêu) từ tài liệu căn cứ, chừa ô [...] điền số liệu.`,
-  };
-}
-
 export default function EditorWorkspace({
   legalUpdates = [],
   userEmail = null,
@@ -822,6 +1061,7 @@ export default function EditorWorkspace({
   const [customCode, setCustomCode] = useState("");
   const [customPurpose, setCustomPurpose] = useState("");
 
+  // Hợp nhất mẫu của hệ thống + bộ mẫu chuẩn mở rộng + mẫu tự tạo
   const availableDocTypes = useMemo<DocTypeOption[]>(() => {
     const baseList: DocTypeOption[] = currentSystem.docTypes.map((d) => ({
       id: d.id,
@@ -832,7 +1072,11 @@ export default function EditorWorkspace({
       defaultBases: d.defaultBases || [],
       defaultBody: d.defaultBody || [],
     }));
-    return [...baseList, ...customTypes];
+    const existingCodes = new Set(baseList.map((b) => b.code.toUpperCase()));
+    const extras = EXTRA_STANDARD_DOC_TYPES.filter(
+      (ex) => !existingCodes.has(ex.code.toUpperCase())
+    );
+    return [...baseList, ...extras, ...customTypes];
   }, [currentSystem, customTypes]);
 
   const [docTypeId, setDocTypeId] = useState<string>(availableDocTypes[0].id);
@@ -896,6 +1140,22 @@ export default function EditorWorkspace({
     [bodyText, isPartySystem]
   );
 
+  // Mở tìm kiếm Google cho mẫu văn bản chuẩn theo hệ thống & loại đang chọn
+  const handleSearchGoogleTemplate = () => {
+    const regulationHint = isPartySystem
+      ? "văn bản của Đảng quy định mới nhất"
+      : "Nghị định 30/2020/NĐ-CP";
+    const query = `mẫu ${currentDocType.name.toLowerCase()} chuẩn ${regulationHint} file word`;
+    window.open(
+      `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
+    setDocAutoNotice(
+      `Đã mở Google tìm mẫu "${currentDocType.name}" chuẩn. Bạn có thể tải mẫu về hoặc dán nội dung vào ô tài liệu căn cứ để hệ thống dựng theo form.`
+    );
+  };
+
   const handleInsertRoleTemplate = (templateText: string) => {
     setReferenceDocs((prev) => {
       const cleaned = prev.replace(/^Vai trò của tôi:[^\n]*\n*/i, "").trim();
@@ -913,10 +1173,10 @@ export default function EditorWorkspace({
       );
       return;
     }
-    const checklist = buildAdvisoryChecklist(referenceDocs, bodyText);
-    setDocAutoNotice(checklist);
+    setDocAutoNotice(buildAdvisoryChecklist(referenceDocs, bodyText));
   };
 
+  // Gắn trực tiếp buildDocFormByType vào buildFromReferenceText
   const buildFromReferenceText = async (
     targetDoc: DocTypeOption,
     contextText: string,
@@ -931,7 +1191,7 @@ export default function EditorWorkspace({
       return;
     }
 
-    const grounded = buildGroundedOutlineDraft(
+    const structuredForm = buildDocFormByType(
       targetDoc,
       cleanContext,
       targetSysId,
@@ -939,11 +1199,11 @@ export default function EditorWorkspace({
     );
 
     if (localOnlyMode) {
-      setSubject(grounded.subjectLine);
-      setBasesText(grounded.basesLines.join(NL));
-      setOriginalSnapshot(grounded.bodyDraft);
-      setBodyText(grounded.bodyDraft);
-      setDocAutoNotice(grounded.summaryNote);
+      setSubject(structuredForm.subjectLine);
+      setBasesText(structuredForm.basesLines.join(NL));
+      setOriginalSnapshot(structuredForm.bodyDraft);
+      setBodyText(structuredForm.bodyDraft);
+      setDocAutoNotice(structuredForm.summaryNote);
       return;
     }
 
@@ -962,10 +1222,7 @@ export default function EditorWorkspace({
         contextText: cleanContext.slice(0, 18000),
       });
 
-      // 1. Làm sạch ký tự Markdown (**, ###) trước khi tách khối
       const normalizedDraft = stripMarkdownArtifacts(aiDraft);
-
-      // 2. Bóc dòng "GỢI Ý THÔNG TIN:" để hiển thị tham khảo ở docAutoNotice, không đổ vào A4
       const hintMatch = normalizedDraft.match(/GỢI Ý THÔNG TIN:\s*([^\n]+)/i);
       const hintLine = hintMatch ? hintMatch[1].trim() : null;
       const draftWithoutHint = normalizedDraft
@@ -1010,32 +1267,32 @@ export default function EditorWorkspace({
         setBasesText(
           extractedBases.length > 0
             ? extractedBases.join(NL)
-            : grounded.basesLines.join(NL)
+            : structuredForm.basesLines.join(NL)
         );
 
         const finalBody =
           remainingBlocks.length > 0
             ? remainingBlocks.join(PARA_SEP)
-            : blocks.slice(1).join(PARA_SEP);
+            : structuredForm.bodyDraft;
 
         setOriginalSnapshot(finalBody);
         setBodyText(finalBody);
         setDocAutoNotice(
           [
-            "AI đã dựng đề cương & dự thảo bám sát tài liệu căn cứ (kèm ô [...] để bổ sung số liệu).",
+            `AI đã phân tích nhiệm vụ & dựng form ${targetDoc.name} chuẩn (kèm ô [...] bổ sung số liệu).`,
             hintLine ? `Gợi ý thông tin ban hành từ tài liệu gốc: ${hintLine}` : "",
           ]
             .filter(Boolean)
             .join(NL)
         );
       } else {
-        setSubject(grounded.subjectLine);
-        setBasesText(grounded.basesLines.join(NL));
-        setOriginalSnapshot(grounded.bodyDraft);
-        setBodyText(grounded.bodyDraft);
+        setSubject(structuredForm.subjectLine);
+        setBasesText(structuredForm.basesLines.join(NL));
+        setOriginalSnapshot(structuredForm.bodyDraft);
+        setBodyText(structuredForm.bodyDraft);
         setDocAutoNotice(
           [
-            grounded.summaryNote,
+            structuredForm.summaryNote,
             hintLine ? `Gợi ý thông tin ban hành từ tài liệu gốc: ${hintLine}` : "",
           ]
             .filter(Boolean)
@@ -1043,12 +1300,13 @@ export default function EditorWorkspace({
         );
       }
     } catch (err) {
-      setSubject(grounded.subjectLine);
-      setBasesText(grounded.basesLines.join(NL));
-      setOriginalSnapshot(grounded.bodyDraft);
-      setBodyText(grounded.bodyDraft);
+      // Fallback trực tiếp sang buildDocFormByType
+      setSubject(structuredForm.subjectLine);
+      setBasesText(structuredForm.basesLines.join(NL));
+      setOriginalSnapshot(structuredForm.bodyDraft);
+      setBodyText(structuredForm.bodyDraft);
       setDocAutoNotice(
-        `${grounded.summaryNote}${
+        `${structuredForm.summaryNote}${
           err instanceof Error ? ` (${err.message})` : ""
         }`
       );
@@ -1074,12 +1332,14 @@ export default function EditorWorkspace({
         );
       }
     } else if (nextMode === "meeting") {
+      const bbDoc = availableDocTypes.find((d) => d.code === "BB");
+      if (bbDoc) setDocTypeId(bbDoc.id);
       setDocAutoNotice(
         "Chế độ Thư ký cuộc họp: Tải file ghi âm/ghi chú hoặc dán nội dung buổi họp để dựng biên bản."
       );
       if (cleanExtractedLines(referenceDocs).length > 0) {
         void buildFromReferenceText(
-          currentDocType,
+          bbDoc || currentDocType,
           referenceDocs,
           systemId,
           nextMode
@@ -1092,7 +1352,7 @@ export default function EditorWorkspace({
       );
     } else {
       setDocAutoNotice(
-        "Chế độ Soạn thảo bám sát căn cứ: Chọn loại văn bản và tải tài liệu căn cứ để dựng đề cương/dự thảo."
+        "Chế độ Soạn thảo bám sát căn cứ: Chọn loại văn bản và tải tài liệu căn cứ để dựng đúng form."
       );
     }
   };
@@ -1545,7 +1805,7 @@ export default function EditorWorkspace({
             {
               id: "draft" as ToolMode,
               title: "Soạn thảo bám căn cứ",
-              desc: "Dựng đề cương & dự thảo sát tài liệu gửi lên",
+              desc: "Phân tích nhiệm vụ & dựng đúng form theo loại VB",
               icon: FileText,
             },
             {
@@ -1563,7 +1823,7 @@ export default function EditorWorkspace({
             {
               id: "ocr" as ToolMode,
               title: "Scan / PDF sang văn bản",
-              desc: "Bóc chữ từ PDF, ảnh scan & rà soát lỗi",
+              desc: "Tự nhận PDF lỗi dấu, chuyển OCR & sửa lỗi",
               icon: FileSpreadsheet,
             },
           ].map((card) => {
@@ -1682,8 +1942,8 @@ export default function EditorWorkspace({
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-3 space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between mb-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between gap-1">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 1. Loại văn bản ({availableDocTypes.length} mẫu)
               </h3>
@@ -1693,26 +1953,26 @@ export default function EditorWorkspace({
                 className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-bold text-brand-700 hover:bg-red-100 transition"
               >
                 <Plus className="h-3 w-3" />
-                <span>Tự tạo loại</span>
+                <span>Tự tạo</span>
               </button>
             </div>
 
             {showCustomModal && (
-              <div className="mb-3 rounded-xl border border-brand-200 bg-red-50/40 p-3 space-y-2">
+              <div className="rounded-xl border border-brand-200 bg-red-50/40 p-3 space-y-2">
                 <div className="text-[11px] font-bold text-brand-800">
                   Thêm loại văn bản theo mục đích riêng
                 </div>
                 <input
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="Tên loại (VD: GIẤY MỜI, BIÊN BẢN...)"
+                  placeholder="Tên loại (VD: GIẤY XÁC NHẬN, QUYẾT TOÁN...)"
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     value={customCode}
                     onChange={(e) => setCustomCode(e.target.value)}
-                    placeholder="Ký hiệu (VD: GM)"
+                    placeholder="Ký hiệu (VD: GXN)"
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   />
                   <input
@@ -1741,25 +2001,34 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-2 gap-2 max-h-[220px] overflow-y-auto pr-0.5">
               {availableDocTypes.map((dt) => (
                 <button
                   key={dt.id}
                   type="button"
                   onClick={() => handleSelectDocType(dt.id)}
-                  className={`p-2.5 rounded-xl border text-left transition ${
+                  className={`p-2 rounded-xl border text-left transition ${
                     dt.id === currentDocType.id
                       ? "border-brand-600 bg-red-50/70 text-brand-800"
                       : "border-slate-200 hover:bg-slate-50 text-slate-700"
                   }`}
                 >
-                  <div className="text-xs font-bold">{dt.name}</div>
+                  <div className="text-[11.5px] font-bold">{dt.name}</div>
                   <div className="text-[10px] text-slate-500 truncate mt-0.5">
                     {dt.note}
                   </div>
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={handleSearchGoogleTemplate}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 transition"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>Tìm mẫu &ldquo;{currentDocType.name}&rdquo; trên Google</span>
+            </button>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
@@ -1795,7 +2064,6 @@ export default function EditorWorkspace({
               </div>
             )}
 
-            {/* Chọn câu mẫu định hướng chiều tham mưu */}
             <div className="space-y-1">
               <div className="text-[10.5px] font-semibold text-slate-600">
                 Chọn nhanh vai trò &amp; mục đích tham mưu:
@@ -1855,7 +2123,6 @@ export default function EditorWorkspace({
               )}
             </div>
 
-            {/* Nút nhanh Phân tích yêu cầu tham mưu */}
             <button
               type="button"
               onClick={handleAnalyzeAdvisoryRequirements}

@@ -166,6 +166,36 @@ function parseApiResponseSafely(rawText: string): {
   };
 }
 
+async function extractPdfTextLocally(
+  buffer: ArrayBuffer,
+  onProgress?: (msg: string) => void
+): Promise<string> {
+  try {
+    const pdfjs = await import("pdfjs-dist");
+    pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
+
+    const loadingTask = pdfjs.getDocument({ data: buffer });
+    const pdf = await loadingTask.promise;
+    const pageTexts: string[] = [];
+
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      onProgress?.(`Đang đọc PDF tại máy: trang ${pageNum}/${pdf.numPages}...`);
+      const page = await pdf.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const line = textContent.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ");
+      if (line.trim()) {
+        pageTexts.push(line);
+      }
+    }
+
+    return cleanExtractedLines(pageTexts.join(PARA_SEP));
+  } catch {
+    return "";
+  }
+}
+
 async function extractViaGeminiApi(
   file: File | null,
   onProgress?: (msg: string) => void,
@@ -292,7 +322,18 @@ async function extractTextFromUploadedFile(
     mime.startsWith("image/") ||
     /\.(png|jpe?g|webp|bmp|gif|tif?f)$/.test(lower);
 
-  if (isPdf || isImage) {
+  if (isPdf) {
+    const localPdfText = await extractPdfTextLocally(buffer, onProgress);
+    if (localPdfText.length >= 80) {
+      return localPdfText;
+    }
+    onProgress?.(
+      `PDF "${file.name}" là bản scan/ảnh, đang chuyển sang AI OCR...`
+    );
+    return extractViaGeminiApi(file, onProgress, { mode: "extract" });
+  }
+
+  if (isImage) {
     return extractViaGeminiApi(file, onProgress, { mode: "extract" });
   }
 
@@ -434,7 +475,9 @@ function extractDocumentCitations(rawContext: string): string[] {
     if (
       !citations.some(
         (c) =>
-          c.toLowerCase().includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
+          c
+            .toLowerCase()
+            .includes(`${kind.toLowerCase()} số ${num.toLowerCase()}`)
       )
     ) {
       citations.push(line);

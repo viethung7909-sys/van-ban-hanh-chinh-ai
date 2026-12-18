@@ -14,8 +14,8 @@ const DEFAULT_LEGAL_UPDATES: LegalUpdateItem[] = [
     system_type: "hanh-chinh",
   },
   {
-    id: "qd-dang-66",
-    code: "Quy định của Đảng",
+    id: "qd-399-tw",
+    code: "Quy định 399-QĐ/TW",
     title: "Thể thức và kỹ thuật trình bày văn bản của Đảng",
     summary: "Áp dụng ký hiệu T/M, cách trình bày nơi nhận và lưu văn bản Đảng.",
     system_type: "dang",
@@ -55,12 +55,11 @@ export default function DocumentStudioPage() {
           setLegalUpdates(updatesData);
         }
       } catch {
-        // Bỏ qua nếu chưa cấu hình Supabase để trang vẫn dùng được
+        // Giữ danh sách mặc định nếu chưa cấu hình Supabase
       }
     }
 
     void initSupabaseData();
-
     return () => {
       mounted = false;
     };

@@ -3,240 +3,168 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-type ToolMode = "draft" | "aggregate" | "meeting" | "ocr";
+function getCandidateModels(): string[] {
+  const envModel = (process.env.GEMINI_MODEL || "").trim();
+  const defaults = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+  ];
+  return envModel ? [envModel, ...defaults.filter((m) => m !== envModel)] : defaults;
+}
 
-const GEMINI_MODELS = Array.from(
-  new Set(
-    [
-      process.env.GEMINI_MODEL?.trim(),
-      "gemini-3.8-flash",
-      "gemini-2.5-flash",
-    ].filter((m): m is string => Boolean(m))
-  )
-);
+function buildSynthesizePrompt(params: {
+  docTypeName: string;
+  systemName: string;
+  toolMode: string;
+  contextText: string;
+}): string {
+  const { docTypeName, systemName, toolMode, contextText } = params;
 
-const MAX_INLINE_FILE_BYTES = 4 * 1024 * 1024; // 4 MB (an toàn dưới giới hạn body Vercel)
-
-function buildPromptForMode(
-  mode: string,
-  docTypeName: string,
-  systemName: string,
-  contextText: string,
-  toolMode: ToolMode
-): string {
- if (mode === "synthesize_report") {
-    const purposeByDoc =
-      toolMode === "meeting"
-        ? "Lập BIÊN BẢN CUỘC HỌP: ghi nhận đầy đủ thời gian, địa điểm, chủ trì, thư ký, thành phần; bóc tách từng nội dung thảo luận theo đúng tài liệu; tách rõ Ý kiến phát biểu, Kết luận/Chỉ đạo và Đầu mối thực hiện [...]."
-        : toolMode === "aggregate"
-        ? "Lập BÁO CÁO TỔNG HỢP: đối chiếu các đầu mục/chỉ tiêu giữa các tài liệu thành phần, chỉ giữ số liệu có thật từ nguồn, tổng hợp điểm chung - điểm khác biệt - vướng mắc liên ngành và chừa [...] ở chỗ thiếu số liệu."
-        : /kế hoạch/i.test(docTypeName)
-        ? "Lập KẾ HOẠCH TRIỂN KHAI (tham mưu tổ chức thực hiện): bám sát mục tiêu, nhiệm vụ, chỉ tiêu, đối tượng, phân công đơn vị chủ trì/phối hợp, lộ trình - thời hạn, nguồn lực và chế độ thông tin báo cáo có trong văn bản căn cứ."
-        : /tờ trình/i.test(docTypeName)
-        ? "Lập TỜ TRÌNH (tham mưu xin phê duyệt/chủ trương): nêu rõ sự cần thiết, căn cứ pháp lý/chỉ đạo, nội dung đề xuất cụ thể, phương án/nguồn lực, tác động - rủi ro và câu hỏi xin ý kiến/phê duyệt rõ ràng."
-        : /công văn/i.test(docTypeName)
-        ? "Lập CÔNG VĂN (trao đổi/đôn đốc/phối hợp/hướng dẫn): đi thẳng vào yêu cầu trọng tâm, trích đúng số - ngày văn bản căn cứ, liệt kê từng đầu việc cần phối hợp/báo cáo kèm mốc thời gian và đầu mối liên hệ."
-        : "Lập BÁO CÁO (đánh giá/sơ kết/tổng kết/chuyên đề): bám sát từng nhóm nhiệm vụ, chỉ tiêu, đề án/quyết định có trong văn bản căn cứ; mỗi mục phải có: (a) Nội dung/yêu cầu được giao, (b) Kết quả thực hiện/số liệu [...], (c) Tồn tại - nguyên nhân cụ thể, (d) Giải pháp/kiến nghị sát với lĩnh vực đó.";
-
-    return [
-      `Bạn là chuyên viên tham mưu cao cấp về văn bản hành chính/Đảng (${systemName}).`,
-      `Mục tiêu: Đọc sâu toàn bộ tài liệu căn cứ, hiểu đúng bản chất công việc và soạn dự thảo "${docTypeName}" chi tiết, có tính tham mưu cao.`,
-      `Định hướng theo loại văn bản: ${purposeByDoc}`,
-      "",
-      "Quy tắc bắt buộc:",
-      "1. Dòng 1: Trích yếu ngắn gọn, đúng trọng tâm (không ghi chữ 'Trích yếu:').",
-      "2. Tiếp theo là các dòng 'Căn cứ ...;' trích chính xác số, ký hiệu, ngày tháng, cơ quan ban hành có trong tài liệu (ví dụ: Quyết định, Kế hoạch, Công văn, Nghị quyết...).",
-      "3. Phần nội dung chia mục I, II, III... và tiểu mục 1, 2, 3... bám sát TỪNG nhiệm vụ, chỉ tiêu, lĩnh vực có thật trong tài liệu — TUYỆT ĐỐI không lặp lại khuôn mẫu rỗng '- Tình hình triển khai: [...]' giống nhau ở mọi mục.",
-      "4. Tại mỗi mục, chèn gợi ý tham mưu ngắn gọn trong ngoặc vuông [...] đúng ngữ cảnh (VD: [số văn bản đã ban hành; tỷ lệ hoàn thành %; vướng mắc hạ tầng/nhân sự...]).",
-      "5. Nếu tài liệu có đề cập thông tin ban hành (cơ quan chủ quản, cơ quan ban hành, số/ký hiệu, địa danh-ngày tháng của văn bản gốc), hãy thêm 1 dòng tham khảo ở cuối dạng 'GỢI Ý THÔNG TIN: ...' (không chèn Quốc hiệu, Tiêu ngữ, Nơi nhận hay chữ ký vào thân dự thảo).",
-      "6. Kết thúc đoạn cuối bằng ./.",
-      "",
-      "Nội dung tài liệu căn cứ:",
-      contextText,
-    ].join("\n");
-  }
+  const formGuide =
+    toolMode === "meeting" || /biên bản/i.test(docTypeName)
+      ? "Form BIÊN BẢN: I. Thời gian, địa điểm, thành phần; II. Nội dung làm việc; III. Kết luận, chỉ đạo."
+      : /kế hoạch/i.test(docTypeName)
+      ? "Form KẾ HOẠCH: I. Mục đích, yêu cầu; II. Nội dung thực hiện; III. Thời gian thực hiện; IV. Tổ chức thực hiện; V. Chế độ thông tin, báo cáo."
+      : /công văn/i.test(docTypeName)
+      ? "Form CÔNG VĂN: Kính gửi; Căn cứ; Nội dung (yêu cầu, đầu mối, thời hạn)."
+      : /tờ trình/i.test(docTypeName)
+      ? "Form TỜ TRÌNH: Kính gửi; I. Sự cần thiết; II. Nội dung đề xuất; III. Nguồn lực; IV. Kiến nghị phê duyệt."
+      : /quyết định/i.test(docTypeName)
+      ? "Form QUYẾT ĐỊNH: Căn cứ; Điều 1 (Nội dung); Điều 2 (Tổ chức thực hiện); Điều 3 (Hiệu lực)."
+      : "Form BÁO CÁO: I. Công tác triển khai thực hiện; II. Kết quả thực hiện; III. Nhận xét, đánh giá; IV. Kiến nghị, đề xuất.";
 
   return [
-    "Hãy trích xuất toàn bộ nội dung chính văn của tài liệu này thành văn bản tiếng Việt rõ ràng, chính xác, giữ nguyên cấu trúc các mục, bảng chỉ tiêu, số văn bản, ngày ban hành và nội dung nhiệm vụ.",
-    "Bỏ qua phần tiêu đề biểu ngữ lặp lại đầu trang như: CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM, Độc lập - Tự do - Hạnh phúc, ĐẢNG CỘNG SẢN VIỆT NAM.",
-    "Nếu có bảng biểu hoặc phụ lục chỉ tiêu, hãy trình bày từng dòng rõ ràng: tên chỉ tiêu | mức giao/yêu cầu | văn bản giao.",
+    `Bạn là chuyên viên tham mưu văn bản (${systemName}).`,
+    `Nhiệm vụ: Đọc tài liệu căn cứ, phân tích nhiệm vụ/đầu mối/chỉ tiêu/thời hạn (không bê nguyên Nơi nhận/TM./QR) và dựng dự thảo "${docTypeName}".`,
+    formGuide,
+    "Quy tắc: Dòng 1 là trích yếu ngắn gọn; tiếp theo là các dòng 'Căn cứ ...;' đúng số/ngày nếu có; dùng [...] cho số liệu/thời hạn còn thiếu; không dùng Markdown ** hoặc ###; cuối cùng có thể thêm 1 dòng 'GỢI Ý THÔNG TIN: ...'.",
+    "",
+    "Tài liệu căn cứ:",
+    contextText.slice(0, 18000),
   ].join("\n");
 }
 
-function parseToolMode(raw: unknown): ToolMode {
-  if (raw === "aggregate" || raw === "meeting" || raw === "ocr") {
-    return raw;
-  }
-  return "draft";
-}
-
 export async function POST(req: NextRequest) {
-  try {
-    const apiKey =
-      process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
-    if (!apiKey) {
-      return NextResponse.json(
-        {
-          error:
-            "Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hệ thống sẽ tự dựng dự thảo tại máy.",
-          quotaExceeded: true,
-        },
-        { status: 500 }
-      );
-    }
-
-    const formData = await req.formData();
-    const file = formData.get("file") as File | null;
-    const mode = String(formData.get("mode") || "extract");
-    const docTypeName = String(formData.get("docTypeName") || "BÁO CÁO");
-    const systemName = String(
-      formData.get("systemName") || "Văn bản Hành chính (NĐ 30/2020/NĐ-CP)"
-    );
-    const contextText = String(formData.get("contextText") || "");
-    const toolMode = parseToolMode(formData.get("toolMode"));
-
-    if (file && file.size > MAX_INLINE_FILE_BYTES) {
-      return NextResponse.json(
-        {
-          error: `Tệp "${file.name}" (${(file.size / 1024 / 1024).toFixed(
-            1
-          )} MB) vượt quá giới hạn 4 MB của máy chủ. Hãy tách trang PDF hoặc dán phần nội dung chính.`,
-        },
-        { status: 413 }
-      );
-    }
-
-    const prompt = buildPromptForMode(
-      mode,
-      docTypeName,
-      systemName,
-      contextText,
-      toolMode
-    );
-
-    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
-
-    if (file) {
-      const arrayBuffer = await file.arrayBuffer();
-      const base64Data = Buffer.from(arrayBuffer).toString("base64");
-      const mimeType =
-        file.type ||
-        (file.name.toLowerCase().endsWith(".pdf")
-          ? "application/pdf"
-          : "image/jpeg");
-
-      parts.push({
-        inline_data: {
-          mime_type: mimeType,
-          data: base64Data,
-        },
-      });
-    }
-
-    let lastError = "Không thể xử lý tài liệu qua Gemini API.";
-    let lastStatus = 500;
-    let quotaFlag = false;
-    let highDemandFlag = false;
-
-    for (const model of GEMINI_MODELS) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`;
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 45000);
-
-      try {
-        const geminiRes = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 4096,
-            },
-          }),
-        });
-
-        clearTimeout(timeoutId);
-
-        const resText = await geminiRes.text();
-        let resJson: Record<string, unknown> | null = null;
-        try {
-          resJson = JSON.parse(resText);
-        } catch {
-          resJson = null;
-        }
-
-        if (geminiRes.ok && resJson) {
-          const candidates = resJson.candidates as
-            | Array<{
-                content?: { parts?: Array<{ text?: string }> };
-              }>
-            | undefined;
-          const outputText =
-            candidates?.[0]?.content?.parts
-              ?.map((p) => p.text || "")
-              .join("\n")
-              .trim() || "";
-
-          if (outputText) {
-            return NextResponse.json({ text: outputText, model });
-          }
-        }
-
-        lastStatus = geminiRes.status;
-        const apiErrMsg =
-          (
-            resJson?.error as
-              | { message?: string; status?: string }
-              | undefined
-          )?.message || resText.slice(0, 200);
-
-        lastError = `[${model} - ${geminiRes.status}] ${apiErrMsg}`;
-
-        if (geminiRes.status === 429 || /quota|limit:\s*0/i.test(apiErrMsg)) {
-          quotaFlag = true;
-        }
-        if (
-          geminiRes.status === 503 ||
-          /high demand|overloaded|unavailable/i.test(apiErrMsg)
-        ) {
-          highDemandFlag = true;
-        }
-      } catch (fetchErr) {
-        clearTimeout(timeoutId);
-        if (fetchErr instanceof Error && fetchErr.name === "AbortError") {
-          lastError = `Model ${model} phản hồi quá 45 giây (timeout). Hãy tách nhỏ số trang PDF hoặc thử lại.`;
-          lastStatus = 504;
-        } else {
-          lastError =
-            fetchErr instanceof Error
-              ? fetchErr.message
-              : "Lỗi kết nối tới Gemini API.";
-        }
-      }
-    }
-
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
     return NextResponse.json(
-      {
-        error: lastError,
-        quotaExceeded: quotaFlag,
-        highDemand: highDemandFlag,
-      },
-      { status: quotaFlag ? 429 : highDemandFlag ? 503 : lastStatus }
-    );
-  } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Lỗi máy chủ khi trích xuất tài liệu.",
-      },
+      { error: "Thiếu GEMINI_API_KEY trên máy chủ." },
       { status: 500 }
     );
   }
+
+  let formData: FormData;
+  try {
+    formData = await req.formData();
+  } catch {
+    return NextResponse.json(
+      { error: "Dữ liệu gửi lên không phải FormData hợp lệ." },
+      { status: 400 }
+    );
+  }
+
+  const mode = String(formData.get("mode") || "extract");
+  const docTypeName = String(formData.get("docTypeName") || "BÁO CÁO");
+  const systemName = String(formData.get("systemName") || "Văn bản Hành chính");
+  const toolMode = String(formData.get("toolMode") || "draft");
+  const contextText = String(formData.get("contextText") || "");
+  const file = formData.get("file");
+
+  const parts: Array<Record<string, unknown>> = [];
+
+  if (mode === "synthesize_report") {
+    if (!contextText.trim()) {
+      return NextResponse.json(
+        { error: "Thiếu nội dung tài liệu căn cứ." },
+        { status: 400 }
+      );
+    }
+    parts.push({
+      text: buildSynthesizePrompt({
+        docTypeName,
+        systemName,
+        toolMode,
+        contextText,
+      }),
+    });
+  } else {
+    if (!(file instanceof File)) {
+      return NextResponse.json(
+        { error: "Thiếu tệp cần OCR." },
+        { status: 400 }
+      );
+    }
+    const buf = Buffer.from(await file.arrayBuffer());
+    const mimeType = file.type || "application/octet-stream";
+    parts.push({
+      text: "Bóc tách toàn bộ chữ tiếng Việt có dấu từ tài liệu/ảnh này, giữ đúng thứ tự dòng, không dùng Markdown ** hoặc ###.",
+    });
+    parts.push({
+      inline_data: {
+        mime_type: mimeType,
+        data: buf.toString("base64"),
+      },
+    });
+  }
+
+  const models = getCandidateModels();
+  let lastError = "Không gọi được Gemini API.";
+  let quotaExceeded = false;
+  let highDemand = false;
+
+  for (const model of models) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts }] }),
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timer);
+
+      const raw = await res.text();
+      if (!res.ok) {
+        lastError = `${model} - ${res.status}: ${raw.slice(0, 160)}`;
+        if (res.status === 429 || /quota/i.test(raw)) quotaExceeded = true;
+        if (res.status === 503 || /overloaded|high demand/i.test(raw)) {
+          highDemand = true;
+        }
+        continue;
+      }
+
+      const parsed = JSON.parse(raw) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      const text =
+        parsed.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || "")
+          .join("")
+          .trim() || "";
+
+      if (text) {
+        return NextResponse.json({ text, model });
+      }
+      lastError = `${model} trả về nội dung rỗng.`;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError =
+        err instanceof Error ? `${model}: ${err.message}` : `${model}: lỗi mạng`;
+    }
+  }
+
+  return NextResponse.json(
+    { error: lastError, quotaExceeded, highDemand },
+    { status: quotaExceeded ? 429 : highDemand ? 503 : 502 }
+  );
 }

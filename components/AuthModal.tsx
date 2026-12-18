@@ -25,13 +25,13 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !anonKey) {
       setErrorMsg(
-        "Thiếu biến môi trường NEXT_PUBLIC_SUPABASE_URL hoặc NEXT_PUBLIC_SUPABASE_ANON_KEY trên Vercel."
+        "Thiếu NEXT_PUBLIC_SUPABASE_URL hoặc NEXT_PUBLIC_SUPABASE_ANON_KEY trên Vercel."
       );
       return;
     }
 
     if (!email.trim() || password.length < 6) {
-      setErrorMsg("Vui lòng nhập email hợp lệ và mật khẩu tối thiểu 6 ký tự.");
+      setErrorMsg("Nhập email hợp lệ và mật khẩu tối thiểu 6 ký tự.");
       return;
     }
 
@@ -49,8 +49,7 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
           setErrorMsg(error.message || "Đăng nhập thất bại.");
           return;
         }
-        const signedEmail = data.user?.email || email.trim();
-        onSuccess(signedEmail);
+        onSuccess(data.user?.email || email.trim());
       } else {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
@@ -63,16 +62,14 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
           },
         });
         if (error) {
-          setErrorMsg(error.message || "Đăng ký tài khoản thất bại.");
+          setErrorMsg(error.message || "Đăng ký thất bại.");
           return;
         }
-
-        // Nếu Supabase bật xác nhận email thì session có thể chưa có ngay
         if (data.session?.user?.email) {
           onSuccess(data.session.user.email);
         } else {
           setInfoMsg(
-            "Đăng ký thành công. Hãy kiểm tra hộp thư (hoặc mục Spam) để xác nhận email nếu dự án có bật xác thực email, sau đó quay lại đăng nhập."
+            "Đăng ký thành công. Kiểm tra hộp thư (hoặc Spam) để xác nhận email nếu có bật xác thực."
           );
         }
       }
@@ -123,11 +120,10 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
               <span>Đăng ký</span>
             </button>
           </div>
-
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 transition"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70"
             aria-label="Đóng"
           >
             <X className="h-4 w-4" />
@@ -137,7 +133,7 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
         <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Email công vụ / cá nhân
+              Email
             </label>
             <div className="relative">
               <Mail className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

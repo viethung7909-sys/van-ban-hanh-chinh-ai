@@ -10,9 +10,12 @@ const GEMINI_MODELS = Array.from(
     [
       process.env.GEMINI_MODEL?.trim(),
       "gemini-3.8-flash",
+      "gemini-2.5-flash",
     ].filter((m): m is string => Boolean(m))
   )
 );
+
+const MAX_INLINE_FILE_BYTES = 4 * 1024 * 1024; // 4 MB (an toàn dưới giới hạn body Vercel)
 
 function buildPromptForMode(
   mode: string,
@@ -65,7 +68,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hệ thống sẽ tự dựng dự thảo từ nội dung tài liệu tại máy.",
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ. Hệ thống sẽ tự dựng dự thảo tại máy.",
           quotaExceeded: true,
         },
         { status: 500 }
@@ -81,6 +84,17 @@ export async function POST(req: NextRequest) {
     );
     const contextText = String(formData.get("contextText") || "");
     const toolMode = parseToolMode(formData.get("toolMode"));
+
+    if (file && file.size > MAX_INLINE_FILE_BYTES) {
+      return NextResponse.json(
+        {
+          error: `Tệp "${file.name}" (${(file.size / 1024 / 1024).toFixed(
+            1
+          )} MB) vượt quá giới hạn 4 MB của máy chủ. Hãy tách trang PDF hoặc dán phần nội dung chính.`,
+        },
+        { status: 413 }
+      );
+    }
 
     const prompt = buildPromptForMode(
       mode,
@@ -110,6 +124,7 @@ export async function POST(req: NextRequest) {
     }
 
     let lastError = "Không thể xử lý tài liệu qua Gemini API.";
+    let lastStatus = 500;
     let quotaFlag = false;
     let highDemandFlag = false;
 
@@ -118,62 +133,80 @@ export async function POST(req: NextRequest) {
         apiKey
       )}`;
 
-      const geminiRes = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 4096,
-          },
-        }),
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
 
-      const resText = await geminiRes.text();
-      let resJson: Record<string, unknown> | null = null;
       try {
-        resJson = JSON.parse(resText);
-      } catch {
-        resJson = null;
-      }
+        const geminiRes = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 4096,
+            },
+          }),
+        });
 
-      if (geminiRes.ok && resJson) {
-        const candidates = resJson.candidates as
-          | Array<{
-              content?: { parts?: Array<{ text?: string }> };
-            }>
-          | undefined;
-        const outputText =
-          candidates?.[0]?.content?.parts
-            ?.map((p) => p.text || "")
-            .join("\n")
-            .trim() || "";
+        clearTimeout(timeoutId);
 
-        if (outputText) {
-          return NextResponse.json({ text: outputText, model });
+        const resText = await geminiRes.text();
+        let resJson: Record<string, unknown> | null = null;
+        try {
+          resJson = JSON.parse(resText);
+        } catch {
+          resJson = null;
         }
-      }
 
-      const apiErrMsg =
-        (
-          resJson?.error as
-            | { message?: string; status?: string }
-            | undefined
-        )?.message || resText.slice(0, 200);
+        if (geminiRes.ok && resJson) {
+          const candidates = resJson.candidates as
+            | Array<{
+                content?: { parts?: Array<{ text?: string }> };
+              }>
+            | undefined;
+          const outputText =
+            candidates?.[0]?.content?.parts
+              ?.map((p) => p.text || "")
+              .join("\n")
+              .trim() || "";
 
-      if (!/not found for API version/i.test(apiErrMsg)) {
-        lastError = apiErrMsg;
-      }
+          if (outputText) {
+            return NextResponse.json({ text: outputText, model });
+          }
+        }
 
-      if (geminiRes.status === 429 || /quota|limit:\s*0/i.test(apiErrMsg)) {
-        quotaFlag = true;
-      }
-      if (
-        geminiRes.status === 503 ||
-        /high demand|overloaded|unavailable/i.test(apiErrMsg)
-      ) {
-        highDemandFlag = true;
+        lastStatus = geminiRes.status;
+        const apiErrMsg =
+          (
+            resJson?.error as
+              | { message?: string; status?: string }
+              | undefined
+          )?.message || resText.slice(0, 200);
+
+        lastError = `[${model} - ${geminiRes.status}] ${apiErrMsg}`;
+
+        if (geminiRes.status === 429 || /quota|limit:\s*0/i.test(apiErrMsg)) {
+          quotaFlag = true;
+        }
+        if (
+          geminiRes.status === 503 ||
+          /high demand|overloaded|unavailable/i.test(apiErrMsg)
+        ) {
+          highDemandFlag = true;
+        }
+      } catch (fetchErr) {
+        clearTimeout(timeoutId);
+        if (fetchErr instanceof Error && fetchErr.name === "AbortError") {
+          lastError = `Model ${model} phản hồi quá 45 giây (timeout). Hãy tách nhỏ số trang PDF hoặc thử lại.`;
+          lastStatus = 504;
+        } else {
+          lastError =
+            fetchErr instanceof Error
+              ? fetchErr.message
+              : "Lỗi kết nối tới Gemini API.";
+        }
       }
     }
 
@@ -183,7 +216,7 @@ export async function POST(req: NextRequest) {
         quotaExceeded: quotaFlag,
         highDemand: highDemandFlag,
       },
-      { status: quotaFlag ? 429 : highDemandFlag ? 503 : 500 }
+      { status: quotaFlag ? 429 : highDemandFlag ? 503 : lastStatus }
     );
   } catch (err) {
     return NextResponse.json(

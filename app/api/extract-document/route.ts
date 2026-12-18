@@ -24,24 +24,34 @@ function buildPromptForMode(
   contextText: string,
   toolMode: ToolMode
 ): string {
-  if (mode === "synthesize_report") {
-    const modeInstruction =
+ if (mode === "synthesize_report") {
+    const purposeByDoc =
       toolMode === "meeting"
-        ? "Soạn BIÊN BẢN CUỘC HỌP rõ ràng gồm: Thời gian, địa điểm, thành phần; Diễn biến/ý kiến theo từng nội dung có trong tài liệu; Kết luận/chỉ đạo [...]."
+        ? "Lập BIÊN BẢN CUỘC HỌP: ghi nhận đầy đủ thời gian, địa điểm, chủ trì, thư ký, thành phần; bóc tách từng nội dung thảo luận theo đúng tài liệu; tách rõ Ý kiến phát biểu, Kết luận/Chỉ đạo và Đầu mối thực hiện [...]."
         : toolMode === "aggregate"
-        ? "Tổng hợp các tài liệu/báo cáo bộ phận thành một BÁO CÁO TỔNG HỢP thống nhất theo đúng các mục và chỉ tiêu xuất hiện trong tài liệu gửi lên, giữ số liệu có thật từ nguồn và đánh dấu [...] ở chỗ thiếu số liệu."
-        : `Soạn dự thảo "${docTypeName}" bám sát từng đề mục, nhiệm vụ, chỉ tiêu và số hiệu văn bản có trong tài liệu căn cứ, chèn sẵn [...] ở những nơi người dùng cần điền số liệu hoặc kết quả thực tế.`;
+        ? "Lập BÁO CÁO TỔNG HỢP: đối chiếu các đầu mục/chỉ tiêu giữa các tài liệu thành phần, chỉ giữ số liệu có thật từ nguồn, tổng hợp điểm chung - điểm khác biệt - vướng mắc liên ngành và chừa [...] ở chỗ thiếu số liệu."
+        : /kế hoạch/i.test(docTypeName)
+        ? "Lập KẾ HOẠCH TRIỂN KHAI (tham mưu tổ chức thực hiện): bám sát mục tiêu, nhiệm vụ, chỉ tiêu, đối tượng, phân công đơn vị chủ trì/phối hợp, lộ trình - thời hạn, nguồn lực và chế độ thông tin báo cáo có trong văn bản căn cứ."
+        : /tờ trình/i.test(docTypeName)
+        ? "Lập TỜ TRÌNH (tham mưu xin phê duyệt/chủ trương): nêu rõ sự cần thiết, căn cứ pháp lý/chỉ đạo, nội dung đề xuất cụ thể, phương án/nguồn lực, tác động - rủi ro và câu hỏi xin ý kiến/phê duyệt rõ ràng."
+        : /công văn/i.test(docTypeName)
+        ? "Lập CÔNG VĂN (trao đổi/đôn đốc/phối hợp/hướng dẫn): đi thẳng vào yêu cầu trọng tâm, trích đúng số - ngày văn bản căn cứ, liệt kê từng đầu việc cần phối hợp/báo cáo kèm mốc thời gian và đầu mối liên hệ."
+        : "Lập BÁO CÁO (đánh giá/sơ kết/tổng kết/chuyên đề): bám sát từng nhóm nhiệm vụ, chỉ tiêu, đề án/quyết định có trong văn bản căn cứ; mỗi mục phải có: (a) Nội dung/yêu cầu được giao, (b) Kết quả thực hiện/số liệu [...], (c) Tồn tại - nguyên nhân cụ thể, (d) Giải pháp/kiến nghị sát với lĩnh vực đó.";
 
     return [
-      `Bạn là trợ lý văn phòng hành chính/Đảng (${systemName}).`,
-      modeInstruction,
-      "Quy tắc bắt buộc:",
-      "1. Dòng đầu tiên: Trích yếu ngắn gọn (không ghi chữ 'Trích yếu:').",
-      "2. Các dòng 'Căn cứ ...;' trích đúng số hiệu, ngày tháng, cơ quan ban hành có trong tài liệu căn cứ.",
-      "3. Không tự bịa số liệu hoặc thêm đề mục ngoài tài liệu căn cứ.",
-      "4. Không chèn Quốc hiệu, Tiêu ngữ, tên cơ quan ban hành, Số/Ký hiệu, Nơi nhận hay chữ ký; kết thúc bằng ./.",
+      `Bạn là chuyên viên tham mưu cao cấp về văn bản hành chính/Đảng (${systemName}).`,
+      `Mục tiêu: Đọc sâu toàn bộ tài liệu căn cứ, hiểu đúng bản chất công việc và soạn dự thảo "${docTypeName}" chi tiết, có tính tham mưu cao.`,
+      `Định hướng theo loại văn bản: ${purposeByDoc}`,
       "",
-      "Tài liệu căn cứ:",
+      "Quy tắc bắt buộc:",
+      "1. Dòng 1: Trích yếu ngắn gọn, đúng trọng tâm (không ghi chữ 'Trích yếu:').",
+      "2. Tiếp theo là các dòng 'Căn cứ ...;' trích chính xác số, ký hiệu, ngày tháng, cơ quan ban hành có trong tài liệu (ví dụ: Quyết định, Kế hoạch, Công văn, Nghị quyết...).",
+      "3. Phần nội dung chia mục I, II, III... và tiểu mục 1, 2, 3... bám sát TỪNG nhiệm vụ, chỉ tiêu, lĩnh vực có thật trong tài liệu — TUYỆT ĐỐI không lặp lại khuôn mẫu rỗng '- Tình hình triển khai: [...]' giống nhau ở mọi mục.",
+      "4. Tại mỗi mục, chèn gợi ý tham mưu ngắn gọn trong ngoặc vuông [...] đúng ngữ cảnh (VD: [số văn bản đã ban hành; tỷ lệ hoàn thành %; vướng mắc hạ tầng/nhân sự...]).",
+      "5. Nếu tài liệu có đề cập thông tin ban hành (cơ quan chủ quản, cơ quan ban hành, số/ký hiệu, địa danh-ngày tháng của văn bản gốc), hãy thêm 1 dòng tham khảo ở cuối dạng 'GỢI Ý THÔNG TIN: ...' (không chèn Quốc hiệu, Tiêu ngữ, Nơi nhận hay chữ ký vào thân dự thảo).",
+      "6. Kết thúc đoạn cuối bằng ./.",
+      "",
+      "Nội dung tài liệu căn cứ:",
       contextText,
     ].join("\n");
   }
